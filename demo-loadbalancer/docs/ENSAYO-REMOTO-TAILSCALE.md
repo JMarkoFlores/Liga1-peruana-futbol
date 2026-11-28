@@ -6,81 +6,148 @@ Despliegue distribuido con [compose.lan.yaml](../compose.lan.yaml) (`liga1-lan-d
 
 ---
 
-## Arquitectura, roles y puertos requeridos (origen → destino)
+## Requisitos por integrante
+
+- **Laptop A — Daniel:** Git, Docker Desktop (motor Linux y Compose activos) y Tailscale.
+- **Laptop B — Equipos y Partidos:** Git, Docker Desktop (motor Linux y Compose activos) y Tailscale.
+- **Laptop C — Equipos, Tabla de Posiciones y pruebas:** Git, Docker Desktop (motor Linux y Compose activos), Tailscale y **Postman Desktop**. *(Node.js y npm solo se necesitan si se usa la alternativa opcional por CLI con Newman al final de la guía.)*
+
+---
+
+## Puertos requeridos (origen → destino)
 
 | Rol | Integrante / Laptop | Perfil Compose | Servicios y puertos publicados |
 | --- | --- | --- | --- |
 | **A** | Laptop A — Daniel | `laptop-a` | `mysql` (`3306`), `eureka` (`8760`), `gateway` (`8080`) |
 | **B** | Laptop B — Equipos y Partidos | `laptop-b` | `servicio01-a` (`Servicio01-A`, `8761`), `servicio02` (`8762`) |
-| **C** | Laptop C — Equipos, Tabla y pruebas | `laptop-c` | `servicio01-b` (`Servicio01-B`, `8761`), `servicio03` (`8763`) + Postman / Navegador |
+| **C** | Laptop C — Equipos, Tabla y pruebas | `laptop-c` | `servicio01-b` (`Servicio01-B`, `8761`), `servicio03` (`8763`) + Postman Desktop |
 
 | Origen | Destino | Puerto TCP | Propósito |
 | --- | --- | :---: | --- |
 | Laptop B y Laptop C | Laptop A | `3306` | Conexión JDBC de `Servicio01-A`, `Servicio02` y `Servicio01-B` al esquema `sistema` |
 | Laptop B y Laptop C | Laptop A | `8760` | Registro, heartbeat y descubrimiento en `Servidor-Eureka` |
-| Laptop C | Laptop A | `8080` | Peticiones de Postman/Navegador al `Pasarela-Gateway` |
+| Laptop C | Laptop A | `8080` | Peticiones de Postman Desktop / PowerShell / Navegador al `Pasarela-Gateway` |
 | Laptop A | Laptop B | `8761` | Enrutamiento `lb://Servicio01` y `/equipos.html` hacia `Servicio01-A` |
 | Laptop A y Laptop C | Laptop B | `8762` | Enrutamiento de Gateway y consultas `Servicio03 → Servicio02` vía Eureka |
 | Laptop A | Laptop C | `8761` | Enrutamiento `lb://Servicio01` hacia `Servicio01-B` |
 | Laptop A | Laptop C | `8763` | Enrutamiento de `/api/tabla-posiciones`, `/api/partidos-resumen` y portal web |
 
-> **Regla de seguridad:** **No** reenviar puertos en el router doméstico. Todo el tráfico entre A, B y C viaja cifrado por el túnel de Tailscale (`100.x.y.z`). Si se requiere abrir el Firewall de Windows en la interfaz de Tailscale, limitar cada regla exclusivamente a las IPv4 de Tailscale de los compañeros y a los puertos indicados.
+> **Regla de red:** **No** reenviar puertos en el router doméstico. Si el Firewall de Windows bloquea conexiones sobre Tailscale, limitar cada regla exclusivamente a las IPv4 de Tailscale de las otras laptops y a los puertos indicados.
 
 ---
 
-## Orden de trabajo y avisos: A → B → C
+## Puntos de coordinación A → B → C
 
-1. **Laptop A (Daniel)** crea la red privada en Tailscale, invita a B y C con sus cuentas propias, recoge las tres IPv4 (`100.x.y.z`), levanta `laptop-a` y avisa a **B** cuando `mysql`, `eureka` y `gateway` estén `healthy`.
-2. **Laptop B** se une a Tailscale, levanta `laptop-b`, verifica que `Servicio01-A` y `Servicio02` estén `UP` en Eureka con su IP Tailscale y puertos publicados, y avisa a **C**.
-3. **Laptop C** levanta `laptop-c`, verifica sus registros en Eureka, avisa a **A** para comprobar alcance desde A hacia B y C, y ejecuta la batería de pruebas desde C contra el Gateway de A.
+1. **A → B:** Daniel crea la red en Tailscale, invita a B y C, reúne las tres IPv4 (`100.x.y.z`), levanta `laptop-a` y **avisa a B** cuando `mysql`, `eureka` y `gateway` estén `healthy`.
+2. **B → C:** B comprueba acceso a A, levanta `laptop-b`, confirma `Servicio01-A` y `Servicio02` en estado `UP` en Eureka con la IP y puertos de B, y **avisa a C**.
+3. **C → A:** C comprueba acceso a A y B, levanta `laptop-c`, confirma sus servicios en Eureka y **avisa a A** para validar que A alcanza a B y C.
+4. **C (pruebas) ↔ A (reinicio MySQL):** C ejecuta el calentamiento, la serie de 12 GET en Postman Desktop, el registro del partido y avisa a **A** para reiniciar MySQL; cuando **A** confirma MySQL `healthy`, **C** valida la persistencia por ID y limpia el registro de prueba.
 
 ---
 
 ## Laptop A — Daniel (MySQL, Eureka y Gateway)
 
-### 1. Instalar requisitos y crear la red privada en Tailscale
-1. Instalar **Git**, **Docker Desktop** (motor Linux y Compose activos) y **Tailscale**.
-2. Iniciar sesión en Tailscale con cuenta propia de A.
-3. Abrir la consola web de administración de Tailscale (`Users` / `Machines` → `Invite users`) e invitar a los integrantes de **Laptop B** y **Laptop C** usando **sus propias cuentas de correo/Tailscale** (no compartir la cuenta de A).
-4. Esperar a que B y C acepten la invitación y confirmar que las tres máquinas aparecen conectadas (`Connected`):
-   ```powershell
-   tailscale status
-   tailscale ip -4
-   ```
-5. Anotar la IPv4 de Tailscale de A (`100.x.y.z`) y recopilar las IPv4 de Tailscale de B y C para compartirlas con todo el grupo.
+### 1. Crear la red privada en Tailscale y confirmar las tres laptops
 
-### 2. Obtener el código y verificar el mismo SHA
+**Paso manual.** Instalar **Git**, **Docker Desktop** (motor Linux activo) y **Tailscale**. Iniciar sesión en Tailscale con tu propia cuenta, abrir la consola de administración de Tailscale (`Users` / `Machines` → `Invite users`), invitar a los integrantes de **Laptop B** y **Laptop C** con **sus propias cuentas** y esperar a que acepten.
+
+**Ejecutar una línea a la vez.** Verificar que las tres laptops aparecen conectadas (`Connected` / `idle`) y obtener la IPv4 de Tailscale de A (`100.x.y.z`):
+
+```powershell
+tailscale status
+```
+*Resultado esperado:* filas visibles para Laptop A, Laptop B y Laptop C en la misma tailnet.
+
+**Ejecutar una línea a la vez.** Consultar la IPv4 de Tailscale de Laptop A:
+
+```powershell
+tailscale ip -4
+```
+*Resultado esperado:* una dirección `100.x.y.z`. Compártela con B y C junto con las IPv4 que ellos te envíen.
+
+### 2. Obtener el código en Laptop A
+
 - **Si partes de cero:**
-  ```powershell
-  git clone --branch implementacion-liga1-lan https://github.com/JMarkoFlores/Liga1-peruana-futbol.git
-  cd Liga1-peruana-futbol
-  ```
-- **Si ya tienes un clon:**
-  ```powershell
-  cd Liga1-peruana-futbol
-  git fetch origin
-  git checkout implementacion-liga1-lan
-  git pull --ff-only origin implementacion-liga1-lan
-  ```
-- **Verificar rama y commit (compartir el SHA con B y C):**
-  ```powershell
-  git branch --show-current
-  git rev-parse HEAD
-  git status -sb
-  ```
 
-### 3. Configurar `.env.lan` y cargar variables PowerShell
+**Ejecutar una línea a la vez.** Clonar el repositorio en la rama `implementacion-liga1-lan`:
+
+```powershell
+git clone --branch implementacion-liga1-lan https://github.com/JMarkoFlores/Liga1-peruana-futbol.git
+```
+*Resultado esperado:* clonado completo sin errores.
+
+**Ejecutar una línea a la vez.** Entrar a la raíz del repositorio:
+
+```powershell
+cd Liga1-peruana-futbol
+```
+
+- **Si ya tienes un clon existente:**
+
+**Ejecutar una línea a la vez.** Entrar al repositorio:
+
+```powershell
+cd Liga1-peruana-futbol
+```
+
+**Ejecutar una línea a la vez.** Traer referencias remotas:
+
+```powershell
+git fetch origin
+```
+
+**Ejecutar una línea a la vez.** Cambiar a la rama `implementacion-liga1-lan`:
+
+```powershell
+git checkout implementacion-liga1-lan
+```
+
+**Ejecutar una línea a la vez.** Actualizar con `fast-forward`:
+
+```powershell
+git pull --ff-only origin implementacion-liga1-lan
+```
+
+- **Comprobar versión en Laptop A:**
+
+**Ejecutar una línea a la vez.** Verificar rama activa:
+
+```powershell
+git branch --show-current
+```
+*Resultado esperado:* `implementacion-liga1-lan`.
+
+**Ejecutar una línea a la vez.** Obtener el SHA exacto para compartirlo con B y C:
+
+```powershell
+git rev-parse HEAD
+```
+*Resultado esperado:* SHA de 40 caracteres idéntico en A, B y C.
+
+**Ejecutar una línea a la vez.** Confirmar árbol limpio:
+
+```powershell
+git status -sb
+```
+*Resultado esperado:* `## implementacion-liga1-lan...origin/implementacion-liga1-lan` sin archivos modificados.
+
+### 3. Preparar `.env.lan` y cargar variables en PowerShell
+
+**Ejecutar una línea a la vez.** Crear `demo-loadbalancer/.env.lan` desde la plantilla:
+
 ```powershell
 Copy-Item demo-loadbalancer/.env.lan.example demo-loadbalancer/.env.lan
 ```
-Editar `demo-loadbalancer/.env.lan` (ignorado por Git; nunca publicar ni copiar al repo):
+
+**Paso manual.** Editar `demo-loadbalancer/.env.lan` (archivo ignorado por Git) con:
 - `LAPTOP_A_IP`, `LAPTOP_B_IP`, `LAPTOP_C_IP`: las tres IPv4 de Tailscale (`100.x.y.z`).
 - `MYSQL_DATABASE=sistema`, `MYSQL_USER=liga1_demo`.
-- `MYSQL_PASSWORD`: clave de aplicación compartida por A, B y C (mantener fuera de Git).
-- `MYSQL_ROOT_PASSWORD`: clave root exclusiva de MySQL en Laptop A (no necesaria en B ni C).
-- Puertos predeterminados: `MYSQL_PORT=3306`, `EUREKA_PORT=8760`, `GATEWAY_PORT=8080`, `REPLICA_A_PORT=8761`, `SERVICIO02_PORT=8762`, `REPLICA_B_PORT=8761`, `SERVICIO03_PORT=8763`.
+- `MYSQL_PASSWORD`: clave de aplicación compartida por A, B y C.
+- `MYSQL_ROOT_PASSWORD`: clave root exclusiva de MySQL en Laptop A (conservar fuera de Git).
+- Puertos: `MYSQL_PORT=3306`, `EUREKA_PORT=8760`, `GATEWAY_PORT=8080`, `REPLICA_A_PORT=8761`, `SERVICIO02_PORT=8762`, `REPLICA_B_PORT=8761`, `SERVICIO03_PORT=8763`.
 
-Cargar las variables en PowerShell desde la raíz del repositorio (sin imprimir contraseñas):
+**Pegar el bloque completo.** Cargar en variables de PowerShell las IPs y puertos configurados sin imprimir credenciales:
+
 ```powershell
 $lanCfg = @{}
 foreach ($line in Get-Content -LiteralPath 'demo-loadbalancer/.env.lan') {
@@ -100,64 +167,136 @@ $gatewayUrl     = "http://${laptopA}:${gatewayPort}"
 $eurekaUrl      = "http://${laptopA}:${eurekaPort}"
 ```
 
-### 4. Comprobar puertos, ajustar firewall acotado (si aplica) y arrancar `laptop-a`
-1. Comprobar que los puertos de A están libres (si hay un MySQL o demo local ocupando `3306/8760/8080`, detenerlo primero):
-   ```powershell
-   Get-NetTCPConnection -State Listen -LocalPort $mysqlPort,$eurekaPort,$gatewayPort -ErrorAction SilentlyContinue
-   ```
-2. **Solo si Windows Firewall bloquea conexiones desde B o C**, crear una regla acotada a sus IP de Tailscale y puertos requeridos (en PowerShell como Administrador):
-   ```powershell
-   New-NetFirewallRule -DisplayName "Liga1-Tailscale-LaptopA" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $mysqlPort,$eurekaPort,$gatewayPort -RemoteAddress $laptopB,$laptopC -Profile Any
-   ```
-3. Arrancar `mysql`, `eureka` y `gateway`:
-   ```powershell
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a up -d --build --wait --wait-timeout 240
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a ps
-   ```
-4. **Resultado esperado:** los tres contenedores (`mysql`, `eureka`, `gateway`) muestran estado `healthy` y `Invoke-WebRequest "$eurekaUrl/eureka/apps" -UseBasicParsing` devuelve `200`. **Avisar a Laptop B** que ya puede iniciar.
+### 4. Comprobar puertos y arrancar `laptop-a`
+
+**Ejecutar una línea a la vez.** Verificar que los puertos `3306`, `8760` y `8080` (o los configurados) estén libres en A:
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort $mysqlPort,$eurekaPort,$gatewayPort -ErrorAction SilentlyContinue
+```
+*Resultado esperado:* salida vacía. Si algún puerto está ocupado (ej. MySQL local o demo local previa), detenerlo antes de continuar.
+
+*(Opcional — ejecutar una línea a la vez como Administrador **solo si** el Firewall de Windows bloquea conexiones desde B o C hacia A, limitando la regla a sus IP de Tailscale y puertos requeridos):*
+
+```powershell
+New-NetFirewallRule -DisplayName "Liga1-Tailscale-LaptopA" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $mysqlPort,$eurekaPort,$gatewayPort -RemoteAddress $laptopB,$laptopC -Profile Any
+```
+
+**Ejecutar una línea a la vez.** Construir y arrancar MySQL, Eureka y Gateway en Laptop A:
+
+```powershell
+docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a up -d --build --wait --wait-timeout 240
+```
+*Resultado esperado:* código `0` con `mysql`, `eureka` y `gateway` iniciados y saludables.
+
+**Ejecutar una línea a la vez.** Confirmar el estado `healthy` de los tres contenedores en A:
+
+```powershell
+docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a ps
+```
+*Resultado esperado:* `liga1-lan-demo-mysql-1`, `liga1-lan-demo-eureka-1` y `liga1-lan-demo-gateway-1` en estado `Up ... (healthy)`.
+
+**Ejecutar una línea a la vez.** Confirmar que la API de Eureka responde localmente en A:
+
+```powershell
+(Invoke-WebRequest "$eurekaUrl/eureka/apps" -UseBasicParsing).StatusCode
+```
+*Resultado esperado:* `200`.
+
+**Paso manual (Coordinación A → B).** Avisar a **Laptop B** que MySQL, Eureka y Gateway están `healthy` y pasarle el SHA confirmado.
 
 ---
 
 ## Laptop B — Equipos y Partidos (`Servicio01-A` y `Servicio02`)
 
-### 1. Instalar requisitos y unirse a la red Tailscale
-1. Instalar **Git**, **Docker Desktop** (motor Linux y Compose activos) y **Tailscale**.
-2. Aceptar la invitación de Daniel con **tu propia cuenta de Tailscale** e iniciar sesión.
-3. Confirmar conexión con A y compartir tu IPv4 de Tailscale:
-   ```powershell
-   tailscale status
-   tailscale ip -4
-   ```
+### 1. Aceptar invitación de Tailscale y confirmar IPv4
+
+**Paso manual.** Instalar **Git**, **Docker Desktop** (motor Linux activo) y **Tailscale**. Aceptar la invitación de Daniel con **tu propia cuenta de Tailscale** e iniciar sesión.
+
+**Ejecutar una línea a la vez.** Confirmar que Laptop A aparece conectada en Tailscale:
+
+```powershell
+tailscale status
+```
+*Resultado esperado:* Laptop A visible en estado conectado.
+
+**Ejecutar una línea a la vez.** Obtener tu IPv4 de Tailscale y compartirla con Daniel y C:
+
+```powershell
+tailscale ip -4
+```
+*Resultado esperado:* dirección `100.x.y.z` de Laptop B.
 
 ### 2. Obtener el código y verificar el mismo SHA que Laptop A
-- **Si partes de cero:**
-  ```powershell
-  git clone --branch implementacion-liga1-lan https://github.com/JMarkoFlores/Liga1-peruana-futbol.git
-  cd Liga1-peruana-futbol
-  ```
-- **Si ya tienes un clon:**
-  ```powershell
-  cd Liga1-peruana-futbol
-  git fetch origin
-  git checkout implementacion-liga1-lan
-  git pull --ff-only origin implementacion-liga1-lan
-  ```
-- **Verificar rama y SHA idéntico al de Daniel:**
-  ```powershell
-  git branch --show-current
-  git rev-parse HEAD
-  git status -sb
-  ```
 
-### 3. Configurar `.env.lan` y cargar variables PowerShell
+- **Si partes de cero:**
+
+**Ejecutar una línea a la vez.** Clonar la rama `implementacion-liga1-lan`:
+
+```powershell
+git clone --branch implementacion-liga1-lan https://github.com/JMarkoFlores/Liga1-peruana-futbol.git
+```
+
+**Ejecutar una línea a la vez.** Entrar al repositorio:
+
+```powershell
+cd Liga1-peruana-futbol
+```
+
+- **Si ya tienes un clon existente:**
+
+**Ejecutar una línea a la vez.** Entrar al repositorio:
+
+```powershell
+cd Liga1-peruana-futbol
+```
+
+**Ejecutar una línea a la vez.** Traer referencias remotas:
+
+```powershell
+git fetch origin
+```
+
+**Ejecutar una línea a la vez.** Cambiar a `implementacion-liga1-lan`:
+
+```powershell
+git checkout implementacion-liga1-lan
+```
+
+**Ejecutar una línea a la vez.** Actualizar con `fast-forward`:
+
+```powershell
+git pull --ff-only origin implementacion-liga1-lan
+```
+
+- **Verificar coincidencia de código con Laptop A:**
+
+**Ejecutar una línea a la vez.** Verificar rama:
+
+```powershell
+git branch --show-current
+```
+*Resultado esperado:* `implementacion-liga1-lan`.
+
+**Ejecutar una línea a la vez.** Verificar que el SHA coincide exactamente con el de Daniel:
+
+```powershell
+git rev-parse HEAD
+```
+*Resultado esperado:* mismo SHA que Laptop A.
+
+### 3. Preparar `.env.lan` y cargar variables en PowerShell
+
+**Ejecutar una línea a la vez.** Crear `demo-loadbalancer/.env.lan`:
+
 ```powershell
 Copy-Item demo-loadbalancer/.env.lan.example demo-loadbalancer/.env.lan
 ```
-Editar `demo-loadbalancer/.env.lan`:
-- `LAPTOP_A_IP`, `LAPTOP_B_IP`, `LAPTOP_C_IP`: las tres IPv4 de Tailscale (`100.x.y.z`).
-- `MYSQL_PASSWORD`: la **misma clave de aplicación** configurada en Laptop A (`MYSQL_ROOT_PASSWORD` solo lo usa MySQL en A; conservar el valor de ejemplo o uno distinto en B).
 
-Cargar variables en PowerShell desde la raíz del repositorio:
+**Paso manual.** Editar `demo-loadbalancer/.env.lan` con las tres IPv4 de Tailscale (`LAPTOP_A_IP`, `LAPTOP_B_IP`, `LAPTOP_C_IP`) y la **misma `MYSQL_PASSWORD`** de aplicación configurada en Laptop A (`MYSQL_ROOT_PASSWORD` solo la usa MySQL en A; puedes dejar el texto de ejemplo en B).
+
+**Pegar el bloque completo.** Cargar variables de IPs y puertos en PowerShell:
+
 ```powershell
 $lanCfg = @{}
 foreach ($line in Get-Content -LiteralPath 'demo-loadbalancer/.env.lan') {
@@ -173,69 +312,153 @@ $servicio02Port = [int]($lanCfg['SERVICIO02_PORT'] | ForEach-Object { if ($_) { 
 $eurekaUrl      = "http://${laptopA}:${eurekaPort}"
 ```
 
-### 4. Comprobar puertos, acceso a A y arrancar `laptop-b`
-1. Comprobar puertos locales libres y conectividad TCP hacia MySQL y Eureka en A (solo avanzar cuando ambos den `TcpTestSucceeded : True`):
-   ```powershell
-   Get-NetTCPConnection -State Listen -LocalPort $replicaAPort,$servicio02Port -ErrorAction SilentlyContinue
-   Test-NetConnection $laptopA -Port $mysqlPort
-   Test-NetConnection $laptopA -Port $eurekaPort
-   ```
-2. **Solo si Windows Firewall bloquea conexiones entrantes desde A o C**, abrir únicamente hacia sus IP de Tailscale:
-   ```powershell
-   New-NetFirewallRule -DisplayName "Liga1-Tailscale-LaptopB" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $replicaAPort,$servicio02Port -RemoteAddress $laptopA,$laptopC -Profile Any
-   ```
-3. Arrancar `servicio01-a` y `servicio02`:
-   ```powershell
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-b up -d --build --wait --wait-timeout 240
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-b ps
-   ```
-4. Confirmar en Eureka que `Servicio01-A` y `Servicio02` figuran `UP` con la IP de Tailscale de B y sus puertos publicados:
-   ```powershell
-   (Invoke-RestMethod "$eurekaUrl/eureka/apps" -Headers @{Accept='application/json'}).applications.application |
-     ForEach-Object { $n=$_.name; $_.instance | ForEach-Object { "$n | $($_.instanceId) | $($_.status) | $($_.hostName) / $($_.ipAddr):$($_.port.'$')" } }
-   ```
-   **Resultado esperado:** `SERVICIO01 | Servicio01-A | UP | <IP_B>:<replicaAPort>` y `SERVICIO02 | Servicio02 | UP | <IP_B>:<servicio02Port>`. **Avisar a Laptop C** que ya puede iniciar.
+### 4. Comprobar acceso a A y arrancar `laptop-b`
+
+**Ejecutar una línea a la vez.** Verificar que los puertos `8761` y `8762` estén libres en B:
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort $replicaAPort,$servicio02Port -ErrorAction SilentlyContinue
+```
+*Resultado esperado:* salida vacía.
+
+**Ejecutar una línea a la vez.** Comprobar conectividad TCP hacia MySQL en Laptop A:
+
+```powershell
+Test-NetConnection $laptopA -Port $mysqlPort
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+**Ejecutar una línea a la vez.** Comprobar conectividad TCP hacia Eureka en Laptop A:
+
+```powershell
+Test-NetConnection $laptopA -Port $eurekaPort
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+*(Opcional — ejecutar una línea a la vez como Administrador **solo si** el Firewall de Windows en B bloquea conexiones entrantes desde A o C):*
+
+```powershell
+New-NetFirewallRule -DisplayName "Liga1-Tailscale-LaptopB" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $replicaAPort,$servicio02Port -RemoteAddress $laptopA,$laptopC -Profile Any
+```
+
+**Ejecutar una línea a la vez.** Construir y arrancar `servicio01-a` y `servicio02` en Laptop B:
+
+```powershell
+docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-b up -d --build --wait --wait-timeout 240
+```
+*Resultado esperado:* código `0` con `servicio01-a` y `servicio02` saludables.
+
+**Ejecutar una línea a la vez.** Verificar estado de los contenedores en B:
+
+```powershell
+docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-b ps
+```
+*Resultado esperado:* `liga1-lan-demo-servicio01-a-1` y `liga1-lan-demo-servicio02-1` en estado `Up ... (healthy)`.
+
+**Pegar el bloque completo.** Confirmar en Eureka que `Servicio01-A` y `Servicio02` figuran `UP` con la IP Tailscale de B y sus puertos publicados:
+
+```powershell
+(Invoke-RestMethod "$eurekaUrl/eureka/apps" -Headers @{Accept='application/json'}).applications.application |
+  ForEach-Object { $n=$_.name; $_.instance | ForEach-Object { "$n | $($_.instanceId) | $($_.status) | $($_.hostName) / $($_.ipAddr):$($_.port.'$')" } }
+```
+*Resultado esperado:* `SERVICIO01 | Servicio01-A | UP | <IP_B> / <IP_B>:8761` y `SERVICIO02 | Servicio02 | UP | <IP_B> / <IP_B>:8762`.
+
+**Paso manual (Coordinación B → C).** Avisar a **Laptop C** que `Servicio01-A` y `Servicio02` ya figuran `UP` en Eureka.
 
 ---
 
 ## Laptop C — Equipos, Tabla de Posiciones y pruebas (`Servicio01-B` y `Servicio03`)
 
-### 1. Instalar requisitos y unirse a la red Tailscale
-1. Instalar **Git**, **Docker Desktop** (motor Linux y Compose activos), **Tailscale**, **Postman Desktop** y opcionalmente **Node.js/npm** (para Newman CLI).
-2. Aceptar la invitación de Daniel con **tu propia cuenta de Tailscale** e iniciar sesión.
-3. Confirmar conexión con A y B, y compartir tu IPv4 de Tailscale:
-   ```powershell
-   tailscale status
-   tailscale ip -4
-   ```
+### 1. Aceptar invitación de Tailscale y confirmar IPv4
 
-### 2. Obtener el código y verificar el mismo SHA que Laptop A y B
+**Paso manual.** Instalar **Git**, **Docker Desktop** (motor Linux activo), **Tailscale** y **Postman Desktop**. *(Node.js y npm solo se necesitan si usas la alternativa opcional de Newman al final.)* Aceptar la invitación de Daniel con **tu propia cuenta de Tailscale** e iniciar sesión.
+
+**Ejecutar una línea a la vez.** Confirmar conexión con A y B:
+
+```powershell
+tailscale status
+```
+*Resultado esperado:* Laptop A y Laptop B visibles en la red.
+
+**Ejecutar una línea a la vez.** Obtener tu IPv4 de Tailscale y compartirla con A y B:
+
+```powershell
+tailscale ip -4
+```
+*Resultado esperado:* dirección `100.x.y.z` de Laptop C.
+
+### 2. Obtener el código y verificar el mismo SHA que A y B
+
 - **Si partes de cero:**
-  ```powershell
-  git clone --branch implementacion-liga1-lan https://github.com/JMarkoFlores/Liga1-peruana-futbol.git
-  cd Liga1-peruana-futbol
-  ```
-- **Si ya tienes un clon:**
-  ```powershell
-  cd Liga1-peruana-futbol
-  git fetch origin
-  git checkout implementacion-liga1-lan
-  git pull --ff-only origin implementacion-liga1-lan
-  ```
-- **Verificar rama y SHA idéntico al del grupo:**
-  ```powershell
-  git branch --show-current
-  git rev-parse HEAD
-  git status -sb
-  ```
 
-### 3. Configurar `.env.lan` y cargar variables PowerShell
+**Ejecutar una línea a la vez.** Clonar la rama `implementacion-liga1-lan`:
+
+```powershell
+git clone --branch implementacion-liga1-lan https://github.com/JMarkoFlores/Liga1-peruana-futbol.git
+```
+
+**Ejecutar una línea a la vez.** Entrar al repositorio:
+
+```powershell
+cd Liga1-peruana-futbol
+```
+
+- **Si ya tienes un clon existente:**
+
+**Ejecutar una línea a la vez.** Entrar al repositorio:
+
+```powershell
+cd Liga1-peruana-futbol
+```
+
+**Ejecutar una línea a la vez.** Traer referencias remotas:
+
+```powershell
+git fetch origin
+```
+
+**Ejecutar una línea a la vez.** Cambiar a `implementacion-liga1-lan`:
+
+```powershell
+git checkout implementacion-liga1-lan
+```
+
+**Ejecutar una línea a la vez.** Actualizar con `fast-forward`:
+
+```powershell
+git pull --ff-only origin implementacion-liga1-lan
+```
+
+- **Verificar versión:**
+
+**Ejecutar una línea a la vez.** Verificar rama:
+
+```powershell
+git branch --show-current
+```
+*Resultado esperado:* `implementacion-liga1-lan`.
+
+**Ejecutar una línea a la vez.** Verificar SHA idéntico al de A y B:
+
+```powershell
+git rev-parse HEAD
+```
+*Resultado esperado:* mismo SHA que Laptop A y Laptop B.
+
+### 3. Preparar `.env.lan` y abrir la sesión PowerShell de pruebas
+
+> **Importante:** **Conserva abierta esta misma sesión de PowerShell en Laptop C** desde este punto hasta finalizar la limpieza, para mantener `$gatewayUrl`, `$refTabla`, `$refResumen` y `$matchId`.
+
+**Ejecutar una línea a la vez.** Crear `demo-loadbalancer/.env.lan`:
+
 ```powershell
 Copy-Item demo-loadbalancer/.env.lan.example demo-loadbalancer/.env.lan
 ```
-Editar `demo-loadbalancer/.env.lan` con las tres IPv4 de Tailscale (`100.x.y.z`) y la misma `MYSQL_PASSWORD` de aplicación usada en A y B.
 
-Cargar variables en PowerShell desde la raíz del repositorio:
+**Paso manual.** Editar `demo-loadbalancer/.env.lan` con las tres IPv4 de Tailscale (`LAPTOP_A_IP`, `LAPTOP_B_IP`, `LAPTOP_C_IP`) y la misma `MYSQL_PASSWORD` de aplicación usada en A y B.
+
+**Pegar el bloque completo.** Cargar variables de IPs, puertos y URLs en PowerShell:
+
 ```powershell
 $lanCfg = @{}
 foreach ($line in Get-Content -LiteralPath 'demo-loadbalancer/.env.lan') {
@@ -253,151 +476,355 @@ $replicaBPort   = [int]($lanCfg['REPLICA_B_PORT']  | ForEach-Object { if ($_) { 
 $servicio03Port = [int]($lanCfg['SERVICIO03_PORT'] | ForEach-Object { if ($_) { $_ } else { 8763 } })
 $gatewayUrl     = "http://${laptopA}:${gatewayPort}"
 $eurekaUrl      = "http://${laptopA}:${eurekaPort}"
+Write-Output "Gateway objetivo: $gatewayUrl"
 ```
 
 ### 4. Comprobar puertos, conectividad con A y B, y arrancar `laptop-c`
-1. Comprobar puertos locales libres y conectividad TCP hacia MySQL/Eureka/Gateway en A y hacia `Servicio01-A`/`Servicio02` en B:
-   ```powershell
-   Get-NetTCPConnection -State Listen -LocalPort $replicaBPort,$servicio03Port -ErrorAction SilentlyContinue
-   Test-NetConnection $laptopA -Port $mysqlPort
-   Test-NetConnection $laptopA -Port $eurekaPort
-   Test-NetConnection $laptopA -Port $gatewayPort
-   Test-NetConnection $laptopB -Port $replicaAPort
-   Test-NetConnection $laptopB -Port $servicio02Port
-   ```
-2. **Solo si Windows Firewall bloquea tráfico entrante desde A**, abrir únicamente hacia `$laptopA`:
-   ```powershell
-   New-NetFirewallRule -DisplayName "Liga1-Tailscale-LaptopC" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $replicaBPort,$servicio03Port -RemoteAddress $laptopA -Profile Any
-   ```
-3. Arrancar `servicio01-b` y `servicio03`:
-   ```powershell
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c up -d --build --wait --wait-timeout 240
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c ps
-   ```
-4. Verificar en Eureka que las 5 aplicaciones (`PASARELA-GATEWAY`, `Servicio01-A`, `Servicio01-B`, `SERVICIO02`, `SERVICIO03`) están `UP` con las IP de Tailscale y puertos publicados de cada laptop:
-   ```powershell
-   (Invoke-RestMethod "$eurekaUrl/eureka/apps" -Headers @{Accept='application/json'}).applications.application |
-     ForEach-Object { $n=$_.name; $_.instance | ForEach-Object { "$n | $($_.instanceId) | $($_.status) | $($_.hostName) / $($_.ipAddr):$($_.port.'$')" } }
-   ```
-5. **En Laptop A**, comprobar que el Gateway alcanza todos los servicios publicados en B y C antes de comenzar las pruebas desde C:
-   ```powershell
-   Test-NetConnection $laptopB -Port $replicaAPort
-   Test-NetConnection $laptopB -Port $servicio02Port
-   Test-NetConnection $laptopC -Port $replicaBPort
-   Test-NetConnection $laptopC -Port $servicio03Port
-   Invoke-WebRequest "http://${laptopB}:${replicaAPort}/api/equipos" -UseBasicParsing | Select-Object StatusCode
-   Invoke-WebRequest "http://${laptopB}:${servicio02Port}/api/partidos" -UseBasicParsing | Select-Object StatusCode
-   Invoke-WebRequest "http://${laptopC}:${replicaBPort}/api/equipos" -UseBasicParsing | Select-Object StatusCode
-   Invoke-WebRequest "http://${laptopC}:${servicio03Port}/api/tabla-posiciones" -UseBasicParsing | Select-Object StatusCode
-   ```
-6. **Configurar Postman en Laptop C:**
-   - Importar [Liga1-LoadBalancer.postman_collection.json](../postman/Liga1-LoadBalancer.postman_collection.json) y [Liga1-LAN.postman_environment.json](../postman/Liga1-LAN.postman_environment.json).
-   - Seleccionar el entorno **Liga1 - LAN (ejemplo)** y editar `baseUrl` con el valor exacto de `$gatewayUrl` (`http://<IP_TAILSCALE_A>:<GATEWAY_PORT>`), manteniendo `runMode=balanceo`, `expectedInstanceA=Servicio01-A` y `expectedInstanceB=Servicio01-B`.
+
+**Ejecutar una línea a la vez.** Verificar que `8761` y `8763` estén libres en C:
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort $replicaBPort,$servicio03Port -ErrorAction SilentlyContinue
+```
+*Resultado esperado:* salida vacía.
+
+**Ejecutar una línea a la vez.** Comprobar alcance TCP hacia MySQL en A:
+
+```powershell
+Test-NetConnection $laptopA -Port $mysqlPort
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+**Ejecutar una línea a la vez.** Comprobar alcance TCP hacia Eureka en A:
+
+```powershell
+Test-NetConnection $laptopA -Port $eurekaPort
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+**Ejecutar una línea a la vez.** Comprobar alcance TCP hacia Gateway en A:
+
+```powershell
+Test-NetConnection $laptopA -Port $gatewayPort
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+**Ejecutar una línea a la vez.** Comprobar alcance TCP hacia `Servicio01-A` en B:
+
+```powershell
+Test-NetConnection $laptopB -Port $replicaAPort
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+**Ejecutar una línea a la vez.** Comprobar alcance TCP hacia Partidos (`Servicio02`) en B:
+
+```powershell
+Test-NetConnection $laptopB -Port $servicio02Port
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+*(Opcional — ejecutar una línea a la vez como Administrador **solo si** el Firewall de Windows en C bloquea tráfico entrante desde A):*
+
+```powershell
+New-NetFirewallRule -DisplayName "Liga1-Tailscale-LaptopC" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $replicaBPort,$servicio03Port -RemoteAddress $laptopA -Profile Any
+```
+
+**Ejecutar una línea a la vez.** Construir y arrancar `servicio01-b` y `servicio03` en Laptop C:
+
+```powershell
+docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c up -d --build --wait --wait-timeout 240
+```
+*Resultado esperado:* código `0` con `servicio01-b` y `servicio03` saludables (que `servicio03` llegue a `healthy` confirma además que ya pudo consultar a `Servicio02` en B).
+
+**Ejecutar una línea a la vez.** Confirmar contenedores saludables en C:
+
+```powershell
+docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c ps
+```
+*Resultado esperado:* `liga1-lan-demo-servicio01-b-1` y `liga1-lan-demo-servicio03-1` en `Up ... (healthy)`.
+
+**Pegar el bloque completo.** Confirmar en Eureka que las 5 aplicaciones (`PASARELA-GATEWAY`, `Servicio01-A`, `Servicio01-B`, `SERVICIO02`, `SERVICIO03`) están `UP` con las IP de Tailscale y puertos publicados de cada laptop:
+
+```powershell
+(Invoke-RestMethod "$eurekaUrl/eureka/apps" -Headers @{Accept='application/json'}).applications.application |
+  ForEach-Object { $n=$_.name; $_.instance | ForEach-Object { "$n | $($_.instanceId) | $($_.status) | $($_.hostName) / $($_.ipAddr):$($_.port.'$')" } }
+```
+
+**Paso manual (Coordinación C → A).** Avisar a **Daniel (Laptop A)** que Laptop C ya está `healthy` para que verifique desde A el alcance hacia B y C.
 
 ---
 
-## Pruebas completas desde Laptop C (escenario Tailscale)
+## Verificación desde Laptop A hacia los servicios publicados en B y C
 
-### A. Calentamiento y serie de 12 GET por la misma URL
-1. Ejecutar el calentamiento tolerante a fallos transitorios hasta observar **HTTP 200** de ambas réplicas en `X-Instancia`:
-   ```powershell
-   $expected = @('Servicio01-A', 'Servicio01-B')
-   $seen = @{}
-   $deadline = [DateTime]::UtcNow.AddSeconds(120)
-   while ([DateTime]::UtcNow -lt $deadline) {
-       try {
-           $r = Invoke-WebRequest "$gatewayUrl/api/equipos" -UseBasicParsing -TimeoutSec 5 -Headers @{ Accept = 'application/json' }
-           $id = $r.Headers['X-Instancia']
-           if ($r.StatusCode -eq 200 -and $id -in $expected) {
-               $seen[$id] = $true
-               Write-Output "Warmup OK: 200 X-Instancia=$id"
-               if ($seen.Count -eq 2) { break }
-           }
-       } catch {
-           Write-Output "Fallo transitorio en calentamiento: $($_.Exception.Message)"
-       }
-       Start-Sleep -Seconds 2
-   }
-   if ($seen.Count -lt 2) {
-       throw "No se observaron respuestas 200 de Servicio01-A y Servicio01-B; no iniciar la serie."
-   }
-   Write-Output "Habilitada la serie de 12 GET."
-   ```
-2. Ejecutar **12 GET** consecutivos a `{{baseUrl}}/api/equipos`:
-   - En **Postman Runner:** carpeta **02 - Serie de balanceo**, solicitud **GET equipos - medir reparto**, entorno **Liga1 - LAN (ejemplo)**, **12 iteraciones**, **Delay 100 ms**.
-   - O con **Newman**:
-     ```powershell
-     npm.cmd exec --yes --package=newman@6.2.3 -- newman run demo-loadbalancer/postman/Liga1-LoadBalancer.postman_collection.json -e demo-loadbalancer/postman/Liga1-LAN.postman_environment.json --env-var "baseUrl=$gatewayUrl" --folder "02 - Serie de balanceo" -n 12 --delay-request 100 --timeout-request 5000 --timeout-script 5000
-     ```
-   - **Evidencia a guardar:** captura del Runner/Newman mostrando **12 HTTP 200**, **53 aserciones aprobadas**, **0 fallos** y conteos positivos de `Servicio01-A` y `Servicio01-B` (cualquier reparto que incluya ambas).
+Ejecutar **en Laptop A** (usando su sesión PowerShell con variables cargadas) antes de que C comience Postman:
 
-### B. Registro de partido, tabla de posiciones y evidencia `Servicio03 → Servicio02`
-Ejecutar solo después de confirmar que `servicio03` está `healthy`:
+**Ejecutar una línea a la vez.** Comprobar TCP desde A hacia `Servicio01-A` en B:
+
+```powershell
+Test-NetConnection $laptopB -Port $replicaAPort
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+**Ejecutar una línea a la vez.** Comprobar TCP desde A hacia `Servicio02` en B:
+
+```powershell
+Test-NetConnection $laptopB -Port $servicio02Port
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+**Ejecutar una línea a la vez.** Comprobar TCP desde A hacia `Servicio01-B` en C:
+
+```powershell
+Test-NetConnection $laptopC -Port $replicaBPort
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+**Ejecutar una línea a la vez.** Comprobar TCP desde A hacia `Servicio03` en C:
+
+```powershell
+Test-NetConnection $laptopC -Port $servicio03Port
+```
+*Resultado esperado:* `TcpTestSucceeded : True`.
+
+**Ejecutar una línea a la vez.** Comprobar respuesta HTTP de `Servicio01-A` en B desde A:
+
+```powershell
+(Invoke-WebRequest "http://${laptopB}:${replicaAPort}/api/equipos" -UseBasicParsing).StatusCode
+```
+*Resultado esperado:* `200`.
+
+**Ejecutar una línea a la vez.** Comprobar respuesta HTTP de `Servicio02` en B desde A:
+
+```powershell
+(Invoke-WebRequest "http://${laptopB}:${servicio02Port}/api/partidos" -UseBasicParsing).StatusCode
+```
+*Resultado esperado:* `200`.
+
+**Ejecutar una línea a la vez.** Comprobar respuesta HTTP de `Servicio01-B` en C desde A:
+
+```powershell
+(Invoke-WebRequest "http://${laptopC}:${replicaBPort}/api/equipos" -UseBasicParsing).StatusCode
+```
+*Resultado esperado:* `200`.
+
+**Ejecutar una línea a la vez.** Comprobar respuesta HTTP de `Servicio03` en C desde A:
+
+```powershell
+(Invoke-WebRequest "http://${laptopC}:${servicio03Port}/api/tabla-posiciones" -UseBasicParsing).StatusCode
+```
+*Resultado esperado:* `200`.
+
+**Paso manual (Coordinación A → C).** Confirmar a **Laptop C** que A alcanza los cuatro endpoints y puede iniciar la prueba en Postman Desktop.
+
+---
+
+## Pruebas en Laptop C con Postman Desktop y PowerShell
+
+### 1. Configurar Postman Desktop en Laptop C
+
+**Paso manual.**
+1. Abrir **Postman Desktop**, pulsar **Import** (`Ctrl+O`) e importar:
+   - `demo-loadbalancer/postman/Liga1-LoadBalancer.postman_collection.json` (colección **Liga1 - Taller LoadBalancer**).
+   - `demo-loadbalancer/postman/Liga1-LAN.postman_environment.json` (entorno **Liga1 - LAN (ejemplo)**).
+2. En el selector de entornos (arriba a la derecha), elegir **`Liga1 - LAN (ejemplo)`**.
+3. Abrir el entorno (icono del ojo o pestaña **Environments**), editar **`baseUrl`** poniendo en **Initial value** y **Current value** exactamente la URL mostrada en `$gatewayUrl` (`http://<IP_TAILSCALE_A>:<GATEWAY_PORT>`, sin barra final `/`), dejar `runMode=balanceo`, `expectedInstanceA=Servicio01-A`, `expectedInstanceB=Servicio01-B`, y guardar con **`Ctrl+S`**.
+4. **Comprobar la URL efectiva:** abrir la carpeta `02 - Serie de balanceo` → solicitud `GET equipos - medir reparto` y pasar el cursor sobre `{{baseUrl}}` en `{{baseUrl}}/api/equipos` (o abrir el icono del ojo junto al selector). Confirmar que `{{baseUrl}}` resuelve exactamente a la **IP de Tailscale de A y puerto del Gateway** (y no a `localhost` ni a `192.168.1.10`).
+
+### 2. Calentamiento en PowerShell (obligatorio antes de Postman Runner)
+
+**Pegar el bloque completo.** En la sesión de PowerShell de **Laptop C**, ejecutar el calentamiento tolerante a fallos transitorios hasta observar **HTTP `200`** de `Servicio01-A` y `Servicio01-B` en `X-Instancia`:
+
+```powershell
+$expected = @('Servicio01-A', 'Servicio01-B')
+$seen = @{}
+$deadline = [DateTime]::UtcNow.AddSeconds(120)
+while ([DateTime]::UtcNow -lt $deadline) {
+    try {
+        $r = Invoke-WebRequest "$gatewayUrl/api/equipos" -UseBasicParsing -TimeoutSec 5 -Headers @{ Accept = 'application/json' }
+        $id = $r.Headers['X-Instancia']
+        if ($r.StatusCode -eq 200 -and $id -in $expected) {
+            $seen[$id] = $true
+            Write-Output "Warmup OK: 200 X-Instancia=$id"
+            if ($seen.Count -eq 2) { break }
+        }
+    } catch {
+        Write-Output "Fallo transitorio en calentamiento: $($_.Exception.Message)"
+    }
+    Start-Sleep -Seconds 2
+}
+if ($seen.Count -lt 2) {
+    throw "No se observaron respuestas 200 de ambas replicas (Servicio01-A y Servicio01-B); no iniciar Runner."
+}
+Write-Output "Calentamiento completado: ambas replicas devolvieron HTTP 200. Ya puedes iniciar el Runner en Postman Desktop."
+```
+*Resultado esperado:* dos líneas `Warmup OK: 200 X-Instancia=Servicio01-A` y `Warmup OK: 200 X-Instancia=Servicio01-B`, y el mensaje de habilitación.
+
+**Si falta una réplica (no avances al Runner aún), revisa:**
+1. En Eureka (`$eurekaUrl/eureka/apps`), que `Servicio01-A` y `Servicio01-B` figuren ambos `UP` bajo `SERVICIO01` con las IP de Tailscale correctas y puertos publicados.
+2. En Laptop A, conectividad hacia `$laptopB:$replicaAPort` y `$laptopC:$replicaBPort`, y logs del Gateway (`docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a logs --tail 40 gateway`).
+3. Esperar 30–40 s para que el caché de Eureka en el Gateway se actualice y repetir el calentamiento.
+
+### 3. Serie de 12 GET en Postman Desktop (Runner)
+
+**Paso manual.**
+1. En **Postman Desktop**, expandir **Liga1 - Taller LoadBalancer**, abrir el menú de la carpeta **`02 - Serie de balanceo`** y seleccionar **`Run folder`**.
+2. Confirmar que en **Run order** aparece únicamente **`GET equipos - medir reparto`**.
+3. Verificar configuración del Runner:
+   - Environment: **`Liga1 - LAN (ejemplo)`** (apuntando a la IP Tailscale de A).
+   - **Iterations:** `12`
+   - **Add a delay:** `100` ms
+   - **Data:** ninguno; conservar respuestas (*Keep variable values* / *Save responses*); desmarcar *Stop run if an error occurs*.
+4. Pulsar **`Start run`**.
+5. **Evidencia a guardar (capturas de pantalla):**
+   - Captura de la configuración del Runner antes de iniciar (o barra superior con carpeta 02, entorno LAN y `12` iteraciones / `100 ms`).
+   - Captura del resultado final mostrando **12 peticiones `200 OK`**, **53 aserciones aprobadas**, **0 fallos** y el test **`Ambas réplicas observadas: {...}`** (o consola con `RESUMEN_BALANCEO`) con conteo positivo (`>= 1`) para **`Servicio01-A`** y **`Servicio01-B`**. Se acepta cualquier reparto que incluya ambas réplicas.
+
+### 4. Registro del partido, tabla de posiciones y llamada `Servicio03 → Servicio02`
+
+*(Ejecutar en la **misma sesión de PowerShell de Laptop C**, después de confirmar `servicio03` `healthy`.)*
+
+**Pegar el bloque completo.** Guardar el estado previo de referencia de la tabla y del resumen:
+
 ```powershell
 $refTabla   = (Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing -Headers @{Accept='application/json'}).Content
 $refResumen = (Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing -Headers @{Accept='application/json'}).Content
+Write-Output "Referencias guardadas: tabla=$($refTabla.Length) bytes, resumen=$($refResumen.Length) bytes"
+```
 
+**Pegar el bloque completo.** Registrar un partido de prueba por el Gateway y guardar `$matchId`:
+
+```powershell
 $payload = '{"equipoLocal":"Universitario","equipoVisitante":"Alianza Lima","golesLocal":3,"golesVisitante":0,"fecha":"2026-02-22","jornada":4}'
 $created = Invoke-WebRequest "$gatewayUrl/api/partidos" -Method Post -ContentType "application/json" -Body $payload -UseBasicParsing
 $matchId = ($created.Content | ConvertFrom-Json).id
-Write-Output "Registro: HTTP $($created.StatusCode) id=$matchId"
+Write-Output "Registro HTTP $($created.StatusCode) | matchId=$matchId | $($created.Content)"
+```
+*Resultado esperado:* `HTTP 201` y un entero positivo en `$matchId`.
 
+**Ejecutar una línea a la vez.** Consultar el partido recién creado por ID:
+
+```powershell
 Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -UseBasicParsing | Select-Object StatusCode, Content
-(Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing).Content | ConvertFrom-Json | Where-Object id -eq $matchId
-(Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing).Content | ConvertFrom-Json | Where-Object { $_.equipo -in @('Universitario','Alianza Lima') }
+```
+*Resultado esperado:* `StatusCode : 200` con el marcador `3` - `0`.
 
+**Ejecutar una línea a la vez.** Verificar que el partido aparece en el resumen cronológico:
+
+```powershell
+(Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing).Content | ConvertFrom-Json | Where-Object id -eq $matchId
+```
+*Resultado esperado:* el registro con `id = $matchId`.
+
+**Ejecutar una línea a la vez.** Verificar el cambio esperado de puntos en la tabla de posiciones:
+
+```powershell
+(Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing).Content | ConvertFrom-Json | Where-Object { $_.equipo -in @('Universitario','Alianza Lima') }
+```
+*Resultado esperado:* `Universitario` suma `+3` puntos y `+3` en diferencia de goles; `Alianza Lima` suma `1` partido perdido y `-3` en diferencia de goles.
+
+**Ejecutar una línea a la vez.** Capturar en **Laptop C** evidencia en logs de la llamada `Servicio03 → Servicio02`:
+
+```powershell
 docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c logs --tail 15 servicio03
 ```
-**Evidencia a guardar:** salida con `HTTP 201`, `id`, consulta por ID, aparición en resumen, incremento de `+3` puntos para `Universitario` en la tabla y líneas del log de `servicio03` mostrando `Servicio03 -> Servicio02 GET http://Servicio02/api/partidos OK`.
+*Resultado esperado:* líneas `Servicio03 -> Servicio02 GET http://Servicio02/api/partidos OK`.
 
-### C. Reinicio de MySQL en A conservando volumen, consulta por ID y limpieza
-1. **En Laptop A**, reiniciar únicamente `mysql` (sin `-v`) y esperar hasta que vuelva a `healthy`:
-   ```powershell
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a restart mysql
-   $deadline = [DateTime]::UtcNow.AddSeconds(120)
-   do {
-       $mysqlHealth = docker inspect liga1-lan-demo-mysql-1 --format '{{.State.Health.Status}}'
-       if ($mysqlHealth -eq 'healthy') { break }
-       Start-Sleep -Seconds 2
-   } while ([DateTime]::UtcNow -lt $deadline)
-   if ($mysqlHealth -ne 'healthy') { throw "MySQL no alcanzo healthy: $mysqlHealth" }
-   Write-Output "MySQL healthy confirmado."
-   ```
-2. **En Laptop C**, consultar el mismo `$matchId` (con reintento acotado si el pool reconecta), eliminar **únicamente** ese partido de prueba y verificar restauración exacta:
-   ```powershell
-   $deadline = [DateTime]::UtcNow.AddSeconds(60)
-   $persisted = $null
-   while ([DateTime]::UtcNow -lt $deadline) {
-       try {
-           $persisted = Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -UseBasicParsing -Headers @{Accept='application/json'}
-           if ($persisted.StatusCode -eq 200) { break }
-       } catch { Start-Sleep -Seconds 2 }
-   }
-   if ($null -eq $persisted -or $persisted.StatusCode -ne 200) { throw "Fallo persistencia del partido $matchId." }
-   Write-Output "Persistencia OK: HTTP $($persisted.StatusCode) $($persisted.Content)"
+### 5. Persistencia tras reinicio controlado de MySQL y limpieza
 
-   $del = Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -Method Delete -UseBasicParsing
-   Write-Output "Eliminacion: HTTP $($del.StatusCode)"
+**Paso manual (Coordinación C → A).** **Laptop C avisa a Daniel (Laptop A)** que ya registró y comprobó el partido. C **no cierra** su sesión de PowerShell ni elimina el partido todavía.
 
-   $afterTabla   = (Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing -Headers @{Accept='application/json'}).Content
-   $afterResumen = (Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing -Headers @{Accept='application/json'}).Content
-   Write-Output "tabla_restaurada=$($afterTabla -eq $refTabla) resumen_restaurado=$($afterResumen -eq $refResumen)"
-   ```
-**Evidencia a guardar:** estado `healthy` de MySQL en A, `HTTP 200` del partido tras el reinicio, `HTTP 204` de `DELETE` y `tabla_restaurada=True resumen_restaurado=True`.
+**En Laptop A — reiniciar MySQL conservando el volumen (sin `-v`):**
+
+**Ejecutar una línea a la vez.** Reiniciar únicamente el contenedor `mysql`:
+
+```powershell
+docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a restart mysql
+```
+
+**Pegar el bloque completo.** Esperar en Laptop A hasta que MySQL vuelva a `healthy` antes de avisar a C:
+
+```powershell
+$deadline = [DateTime]::UtcNow.AddSeconds(120)
+do {
+    $mysqlHealth = docker inspect liga1-lan-demo-mysql-1 --format '{{.State.Health.Status}}'
+    if ($mysqlHealth -eq 'healthy') { break }
+    Start-Sleep -Seconds 2
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($mysqlHealth -ne 'healthy') { throw "MySQL no alcanzo healthy tras reiniciar: $mysqlHealth" }
+Write-Output "MySQL healthy confirmado. Avisar a Laptop C."
+```
+*Resultado esperado:* `MySQL healthy confirmado. Avisar a Laptop C.`
+
+**Paso manual (Coordinación A → C).** Daniel avisa a **Laptop C** que MySQL ya está `healthy`.
+
+**En Laptop C (en la misma sesión de PowerShell) — verificar persistencia y limpiar:**
+
+**Pegar el bloque completo.** Consultar el mismo `$matchId` por Gateway tolerando la reconexión inicial del pool:
+
+```powershell
+$deadline = [DateTime]::UtcNow.AddSeconds(60)
+$persisted = $null
+while ([DateTime]::UtcNow -lt $deadline) {
+    try {
+        $persisted = Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -UseBasicParsing -Headers @{Accept='application/json'}
+        if ($persisted.StatusCode -eq 200) { break }
+    } catch { Start-Sleep -Seconds 2 }
+}
+if ($null -eq $persisted -or $persisted.StatusCode -ne 200) { throw "No se pudo consultar el partido $matchId tras reiniciar MySQL." }
+Write-Output "Persistencia OK: HTTP $($persisted.StatusCode) $($persisted.Content)"
+```
+*Resultado esperado:* `Persistencia OK: HTTP 200` con el mismo partido.
+
+**Ejecutar una línea a la vez.** Eliminar **únicamente** el partido de prueba:
+
+```powershell
+(Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -Method Delete -UseBasicParsing).StatusCode
+```
+*Resultado esperado:* `204`.
+
+**Pegar el bloque completo.** Verificar que la tabla y el resumen regresaron exactamente al estado previo:
+
+```powershell
+$afterTabla   = (Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing -Headers @{Accept='application/json'}).Content
+$afterResumen = (Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing -Headers @{Accept='application/json'}).Content
+Write-Output "tabla_restaurada=$($afterTabla -eq $refTabla) resumen_restaurado=$($afterResumen -eq $refResumen)"
+```
+*Resultado esperado:* `tabla_restaurada=True resumen_restaurado=True`.
 
 ---
 
-## Diagnóstico rápido de fallos (Tailscale)
+## Diagnóstico rápido (Tailscale)
 
-- **Falla un puerto TCP (`TcpTestSucceeded : False`):** comprobar `tailscale status` en ambas laptops, probar `tailscale ping <IP_DESTINO>`, confirmar que el contenedor está escuchando (`Get-NetTCPConnection`) y revisar la regla acotada del Firewall de Windows en la máquina destino. No usar port forwarding del router.
-- **Eureka anuncia una IP interna (`172.x.x.x`) o puerto equivocado:** revisar que `demo-loadbalancer/.env.lan` tenga las IPv4 de Tailscale (`100.x.y.z`) y los puertos correctos en `LAPTOP_A_IP`, `LAPTOP_B_IP` y `LAPTOP_C_IP`, y recrear el servicio con `--force-recreate`.
-- **Gateway solo devuelve una réplica (`Servicio01-A` o `Servicio01-B`):** comprobar en `$eurekaUrl/eureka/apps` que **ambas** instancias estén `UP` bajo `SERVICIO01` con sus IP de Tailscale, verificar desde A que `Test-NetConnection $laptopB -Port $replicaAPort` y `Test-NetConnection $laptopC -Port $replicaBPort` funcionen, y esperar hasta 40 s a que Gateway refresque su caché de Eureka.
+- **Falla un puerto TCP (`TcpTestSucceeded : False`):** revisar `tailscale status` en ambas laptops, ejecutar `tailscale ping <IP_DESTINO>`, verificar puerto escuchando con `Get-NetTCPConnection` y comprobar la regla acotada del Firewall de Windows. No reenviar puertos en el router.
+- **Eureka anuncia IP interna (`172.x.x.x`) o puerto incorrecto:** confirmar que `demo-loadbalancer/.env.lan` tiene las IPv4 `100.x.y.z` reales y recrear con `--force-recreate`.
+- **Gateway solo devuelve una réplica:** confirmar que `Servicio01-A` y `Servicio01-B` figuran `UP` en Eureka con sus IP Tailscale, comprobar alcance desde A hacia `$laptopB:$replicaAPort` y `$laptopC:$replicaBPort`, y repetir el calentamiento.
 
 ---
 
 ## Detener conservando datos (sin `-v`)
 
+- **En Laptop A (ejecutar una línea a la vez):**
+  ```powershell
+  docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a down
+  ```
+- **En Laptop B (ejecutar una línea a la vez):**
+  ```powershell
+  docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-b down
+  ```
+- **En Laptop C (ejecutar una línea a la vez):**
+  ```powershell
+  docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c down
+  ```
+
+---
+
+## Alternativa CLI opcional con Newman (fuera del recorrido principal)
+
+> Solo si se desea ejecutar la serie de 12 GET desde consola en lugar de Postman Desktop. **Node.js y npm solo se necesitan para esta alternativa.**
+
+**Ejecutar una línea a la vez** (en la misma sesión de PowerShell de Laptop C tras el calentamiento):
+
 ```powershell
-# En cada laptop según su perfil (laptop-a, laptop-b o laptop-c):
-docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile <rol> down
+npm.cmd exec --yes --package=newman@6.2.3 -- newman run demo-loadbalancer/postman/Liga1-LoadBalancer.postman_collection.json -e demo-loadbalancer/postman/Liga1-LAN.postman_environment.json --env-var "baseUrl=$gatewayUrl" --folder "02 - Serie de balanceo" -n 12 --delay-request 100 --timeout-request 5000 --timeout-script 5000
 ```
+*Resultado esperado:* `12` iteraciones, `53` aserciones aprobadas, `0` fallos y conteos positivos para `Servicio01-A` y `Servicio01-B`.

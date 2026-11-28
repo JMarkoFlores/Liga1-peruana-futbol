@@ -3,10 +3,12 @@
 Ejecutar desde la raíz del repositorio los comandos PowerShell de esta guía.
 Importar [Liga1-LoadBalancer.postman_collection.json](./Liga1-LoadBalancer.postman_collection.json)
 con sus variables de colección. [Liga1-Local.postman_environment.json](./Liga1-Local.postman_environment.json)
-es opcional y sigue siendo compatible; para pruebas en tres laptops usar
-[Liga1-LAN.postman_environment.json](./Liga1-LAN.postman_environment.json) ajustando `baseUrl`
-a la IP de Laptop A según [ENSAYO-REMOTO-TAILSCALE.md](../docs/ENSAYO-REMOTO-TAILSCALE.md)
-(ensayo remoto) o [DESPLIEGUE-LAN.md](../docs/DESPLIEGUE-LAN.md) (presentación presencial).
+es opcional y sigue siendo compatible para pruebas en un solo equipo; para pruebas en tres laptops usar
+**Postman Desktop** con [Liga1-LAN.postman_environment.json](./Liga1-LAN.postman_environment.json),
+editando y guardando `baseUrl` con la IP de Laptop A y el puerto del Gateway según
+[ENSAYO-REMOTO-TAILSCALE.md](../docs/ENSAYO-REMOTO-TAILSCALE.md) (ensayo remoto con Tailscale) o
+[DESPLIEGUE-LAN.md](../docs/DESPLIEGUE-LAN.md) (presentación presencial en red local), y comprobando
+que `{{baseUrl}}` resuelve a la URL efectiva de Laptop A antes de ejecutar el Runner.
 La colección sólo hace GET; no crea ni elimina registros.
 
 ## Resultado visual aportado por el usuario
