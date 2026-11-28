@@ -6,6 +6,20 @@ Despliegue distribuido con [compose.lan.yaml](../compose.lan.yaml) (`liga1-lan-d
 
 ---
 
+## Demostración breve (5 a 9 minutos)
+
+**Antes de empezar.** Para el ensayo, usen las IPv4 de Tailscale. Completen el arranque **A → B → C** y las comprobaciones de red descritas más abajo. Dejen abiertos Eureka y Postman en C. Preparen el entorno de Postman con la URL del Gateway de A, seleccionen la carpeta **02 - Serie de balanceo** y completen el calentamiento hasta ver ambas réplicas. Mantengan abierta la sesión PowerShell de C con `$gatewayUrl` cargada.
+
+| Tiempo | Quién | Qué mostrar |
+| --- | --- | --- |
+| 0:00–1:00 | A explica y C comparte pantalla | Mostrar en Eureka `Servicio01-A` en B y `Servicio01-B` en C, ambas `UP`. Señalar dónde corren el Gateway, MySQL y los servicios de Partidos y Tabla. |
+| 1:00–2:30 | C | Lanzar la [serie preparada en Postman](#3-serie-de-12-get-en-postman-desktop-runner). Mostrar una sola URL, **12 respuestas HTTP 200** y al menos una respuesta de cada réplica según `X-Instancia`. |
+| 2:30–5:00 | C | Ejecutar el [bloque del marcador](#4-registrar-un-marcador-y-comprobar-la-tabla). Mostrar **HTTP 201**, el ID que ya aparece en el resumen y **+3 puntos** para Universitario. Explicar que Partidos guarda en MySQL y que Tabla consulta a Partidos a través de Eureka. |
+
+**Si hay tiempo hasta el minuto 9**, abrir el portal o mostrar la línea del log de `Servicio03 → Servicio02`. El [reinicio de MySQL y la limpieza](#5-persistencia-y-limpieza) se hacen fuera del tiempo de exposición. Si van a verificar persistencia, conservar el ID hasta terminar esa comprobación.
+
+---
+
 ## Requisitos por integrante
 
 - **Laptop A — Daniel:** Git, Docker Desktop (motor Linux y Compose activos) y Tailscale.
@@ -679,57 +693,47 @@ Write-Output "Calentamiento completado: ambas replicas devolvieron HTTP 200. Ya 
    - Captura de la configuración del Runner antes de iniciar (o barra superior con carpeta 02, entorno LAN y `12` iteraciones / `100 ms`).
    - Captura del resultado final mostrando **12 peticiones `200 OK`**, **53 aserciones aprobadas**, **0 fallos** y el test **`Ambas réplicas observadas: {...}`** (o consola con `RESUMEN_BALANCEO`) con conteo positivo (`>= 1`) para **`Servicio01-A`** y **`Servicio01-B`**. Se acepta cualquier reparto que incluya ambas réplicas.
 
-### 4. Registro del partido, tabla de posiciones y llamada `Servicio03 → Servicio02`
+### 4. Registrar un marcador y comprobar la tabla
 
-*(Ejecutar en la **misma sesión de PowerShell de Laptop C**, después de confirmar `servicio03` `healthy`.)*
-
-**Pegar el bloque completo.** Guardar el estado previo de referencia de la tabla y del resumen:
+**Pegar el bloque completo una sola vez**, en la misma sesión PowerShell de **Laptop C**, con `servicio03` saludable y `$gatewayUrl` apuntando a A. El ejemplo registra Universitario 3–0 Alianza Lima y compara los puntos reales de antes y después.
 
 ```powershell
-$refTabla   = (Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing -Headers @{Accept='application/json'}).Content
-$refResumen = (Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing -Headers @{Accept='application/json'}).Content
-Write-Output "Referencias guardadas: tabla=$($refTabla.Length) bytes, resumen=$($refResumen.Length) bytes"
-```
+$refTabla = (Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop).Content
+$refResumen = (Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop).Content
+$tablaInicial = $refTabla | ConvertFrom-Json
+$antes = $tablaInicial | Where-Object equipo -eq 'Universitario'
+if (-not $antes) { throw 'Universitario no aparece en la tabla inicial.' }
 
-**Pegar el bloque completo.** Registrar un partido de prueba por el Gateway y guardar `$matchId`:
-
-```powershell
 $payload = '{"equipoLocal":"Universitario","equipoVisitante":"Alianza Lima","golesLocal":3,"golesVisitante":0,"fecha":"2026-02-22","jornada":4}'
-$created = Invoke-WebRequest "$gatewayUrl/api/partidos" -Method Post -ContentType "application/json" -Body $payload -UseBasicParsing
+$created = Invoke-WebRequest "$gatewayUrl/api/partidos" -Method Post -ContentType "application/json" -Body $payload -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
 $matchId = ($created.Content | ConvertFrom-Json).id
-Write-Output "Registro HTTP $($created.StatusCode) | matchId=$matchId | $($created.Content)"
+if ($created.StatusCode -ne 201 -or $matchId -le 0) { throw 'El registro no confirmó HTTP 201 con un ID válido.' }
+Write-Output "Registro: HTTP 201 | ID $matchId | Universitario 3-0 Alianza Lima"
+
+$resumen = (Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop).Content | ConvertFrom-Json
+$partido = $resumen | Where-Object id -eq $matchId
+if (-not $partido -or $partido.golesLocal -ne 3 -or $partido.golesVisitante -ne 0) { throw "El resumen no muestra el marcador esperado para el ID $matchId." }
+Write-Output "Resumen: ID $matchId presente con marcador 3-0"
+
+$tabla = (Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop).Content | ConvertFrom-Json
+$despues = $tabla | Where-Object equipo -eq 'Universitario'
+if (-not $despues -or ($despues.puntos - $antes.puntos) -ne 3) { throw 'La tabla no confirma el aumento esperado de 3 puntos.' }
+Write-Output "Tabla: Universitario $($antes.puntos) -> $($despues.puntos) puntos (+3)"
 ```
-*Resultado esperado:* `HTTP 201` y un entero positivo en `$matchId`.
 
-**Ejecutar una línea a la vez.** Consultar el partido recién creado por ID:
+*Resultado esperado:* HTTP `201`, el mismo ID en el resumen y el aumento de `+3` puntos. Mantén abierta esta sesión para conservar `$matchId`, `$refTabla` y `$refResumen`. Si el bloque falla después de enviar el registro, revisa el ID o el resumen antes de reintentar para evitar duplicados.
 
-```powershell
-Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -UseBasicParsing | Select-Object StatusCode, Content
-```
-*Resultado esperado:* `StatusCode : 200` con el marcador `3` - `0`.
-
-**Ejecutar una línea a la vez.** Verificar que el partido aparece en el resumen cronológico:
-
-```powershell
-(Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing).Content | ConvertFrom-Json | Where-Object id -eq $matchId
-```
-*Resultado esperado:* el registro con `id = $matchId`.
-
-**Ejecutar una línea a la vez.** Verificar el cambio esperado de puntos en la tabla de posiciones:
-
-```powershell
-(Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing).Content | ConvertFrom-Json | Where-Object { $_.equipo -in @('Universitario','Alianza Lima') }
-```
-*Resultado esperado:* `Universitario` suma `+3` puntos y `+3` en diferencia de goles; `Alianza Lima` suma `1` partido perdido y `-3` en diferencia de goles.
-
-**Ejecutar una línea a la vez.** Capturar en **Laptop C** evidencia en logs de la llamada `Servicio03 → Servicio02`:
+**Ejecutar una línea a la vez.** Si hay tiempo, mostrar en C la evidencia de la llamada `Servicio03 → Servicio02`:
 
 ```powershell
 docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c logs --tail 15 servicio03
 ```
-*Resultado esperado:* líneas `Servicio03 -> Servicio02 GET http://Servicio02/api/partidos OK`.
 
-### 5. Persistencia tras reinicio controlado de MySQL y limpieza
+*Resultado esperado:* `Servicio03 -> Servicio02 GET http://Servicio02/api/partidos OK`.
+
+### 5. Persistencia y limpieza
+
+**Después de la demostración.** Conservar el partido hasta comprobar que sigue disponible tras reiniciar MySQL.
 
 **Paso manual (Coordinación C → A).** **Laptop C avisa a Daniel (Laptop A)** que ya registró y comprobó el partido. C **no cierra** su sesión de PowerShell ni elimina el partido todavía.
 
