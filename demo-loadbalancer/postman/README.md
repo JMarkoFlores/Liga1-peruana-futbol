@@ -3,7 +3,9 @@
 Ejecutar desde la raíz del repositorio los comandos PowerShell de esta guía.
 Importar [Liga1-LoadBalancer.postman_collection.json](./Liga1-LoadBalancer.postman_collection.json)
 con sus variables de colección. [Liga1-Local.postman_environment.json](./Liga1-Local.postman_environment.json)
-es opcional y sigue siendo compatible.
+es opcional y sigue siendo compatible; para pruebas en tres laptops usar
+[Liga1-LAN.postman_environment.json](./Liga1-LAN.postman_environment.json) ajustando `baseUrl`
+a `http://<LAPTOP_A_IP>:8080`.
 La colección sólo hace GET; no crea ni elimina registros.
 
 ## Resultado visual aportado por el usuario

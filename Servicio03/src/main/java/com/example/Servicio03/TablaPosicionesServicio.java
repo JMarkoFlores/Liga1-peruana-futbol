@@ -12,14 +12,20 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class TablaPosicionesServicio {
 
-    private final PartidoRepositorio partidoRepositorio;
+    private static final Comparator<Partido> ORDEN_PARTIDOS = Comparator
+            .comparing(Partido::getJornada, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(Partido::getFecha, Comparator.nullsLast(Comparator.naturalOrder()));
+
+    private final PartidoCliente partidoCliente;
 
     public List<Partido> obtenerPartidos() {
-        return partidoRepositorio.findAllByOrderByJornadaAscFechaAsc();
+        List<Partido> partidos = new ArrayList<>(partidoCliente.obtenerPartidos());
+        partidos.sort(ORDEN_PARTIDOS);
+        return partidos;
     }
 
     public List<EquipoStats> calcularTablaPosiciones() {
-        List<Partido> partidos = partidoRepositorio.findAll();
+        List<Partido> partidos = partidoCliente.obtenerPartidos();
         Map<String, EquipoStats> tabla = new LinkedHashMap<>();
 
         for (Partido p : partidos) {

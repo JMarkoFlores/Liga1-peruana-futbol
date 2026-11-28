@@ -1,0 +1,191 @@
+name: liga1-lan-demo
+
+x-java-lan: &java-lan
+  restart: unless-stopped
+  mem_limit: 512m
+  networks: [lan]
+  healthcheck: &http-health
+    interval: 10s
+    timeout: 5s
+    retries: 18
+    start_period: 45s
+
+x-lan-mysql-env: &lan-mysql-env
+  SPRING_PROFILES_ACTIVE: docker
+  DB_URL: jdbc:mysql://${LAPTOP_A_IP:?Definir LAPTOP_A_IP}:${MYSQL_PORT:-3306}/${MYSQL_DATABASE:-sistema}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+  DB_USERNAME: ${MYSQL_USER:-liga1_demo}
+  DB_PASSWORD: ${MYSQL_PASSWORD:?Definir MYSQL_PASSWORD}
+  EUREKA_URL: http://${LAPTOP_A_IP:?Definir LAPTOP_A_IP}:${EUREKA_PORT:-8760}/eureka/
+  EUREKA_PREFER_IP: "true"
+  JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65.0
+
+services:
+  # --- Laptop A: MySQL (:3306), Eureka (:8760) y Gateway (:8080) ---
+  mysql:
+    profiles: [laptop-a]
+    image: mysql:8.4
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      LANG: C.UTF-8
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-sistema}
+      MYSQL_USER: ${MYSQL_USER:-liga1_demo}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Definir MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Definir MYSQL_ROOT_PASSWORD}
+    ports: ["0.0.0.0:${MYSQL_PORT:-3306}:3306"]
+    networks: [lan]
+    volumes:
+      - mysql-lan-data:/var/lib/mysql
+      - ../Servicio01/script_sistema_bd.sql:/docker-entrypoint-initdb.d/10-sistema.sql:ro
+      - ./mysql/99-demo-ready.sql:/docker-entrypoint-initdb.d/99-demo-ready.sql:ro
+      - ./mysql/healthcheck.sh:/opt/demo-healthcheck.sh:ro
+    healthcheck:
+      test: [CMD, sh, /opt/demo-healthcheck.sh]
+      interval: 5s
+      timeout: 5s
+      retries: 36
+      start_period: 45s
+
+  eureka:
+    <<: *java-lan
+    profiles: [laptop-a]
+    image: liga1-loadbalancer-demo/eureka:etapa2
+    build:
+      context: ..
+      dockerfile: demo-loadbalancer/Dockerfile
+      args:
+        MODULE: Servidor-Eureka
+        JAR_FILE: Servidor-Eureka-0.0.1-SNAPSHOT.jar
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65.0
+      EUREKA_HOSTNAME: ${LAPTOP_A_IP:?Definir LAPTOP_A_IP}
+      EUREKA_URL: http://localhost:8760/eureka/
+    ports: ["0.0.0.0:${EUREKA_PORT:-8760}:8760"]
+    healthcheck:
+      <<: *http-health
+      test: [CMD, curl, -fsS, --max-time, "3", http://localhost:8760/eureka/apps]
+
+  gateway:
+    <<: *java-lan
+    profiles: [laptop-a]
+    image: liga1-loadbalancer-demo/gateway:etapa2
+    build:
+      context: ..
+      dockerfile: demo-loadbalancer/Dockerfile
+      args:
+        MODULE: Pasarela-Gateway
+        JAR_FILE: Pasarela-Gateway-0.0.1-SNAPSHOT.jar
+    environment:
+      SPRING_PROFILES_ACTIVE: docker,taller-loadbalancer
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65.0
+      # Dentro de Laptop A usa la red Compose local hacia Eureka y publica su IP LAN.
+      EUREKA_URL: http://eureka:8760/eureka/
+      EUREKA_HOSTNAME: ${LAPTOP_A_IP:?Definir LAPTOP_A_IP}
+      EUREKA_INSTANCE_IP_ADDRESS: ${LAPTOP_A_IP:?Definir LAPTOP_A_IP}
+      EUREKA_INSTANCE_PORT: ${GATEWAY_PORT:-8080}
+      EUREKA_PREFER_IP: "true"
+      SERVICIO01_URL: http://${LAPTOP_B_IP:?Definir LAPTOP_B_IP}:${REPLICA_A_PORT:-8761}
+      SERVICIO02_URL: http://${LAPTOP_B_IP:?Definir LAPTOP_B_IP}:${SERVICIO02_PORT:-8762}
+      SERVICIO03_URL: http://${LAPTOP_C_IP:?Definir LAPTOP_C_IP}:${SERVICIO03_PORT:-8763}
+    ports: ["0.0.0.0:${GATEWAY_PORT:-8080}:8080"]
+    depends_on:
+      eureka:
+        condition: service_healthy
+    healthcheck:
+      <<: *http-health
+      test: [CMD, sh, -c, 'curl -sS -o /dev/null -w "%{http_code}" --max-time 3 http://localhost:8080/healthcheck-gateway | grep -qx 404']
+
+  # --- Laptop B: Servicio01-A (:8761) y Servicio02 (:8762) ---
+  servicio01-a:
+    <<: *java-lan
+    profiles: [laptop-b]
+    image: liga1-loadbalancer-demo/servicio01:etapa2
+    build:
+      context: ..
+      dockerfile: demo-loadbalancer/Dockerfile
+      args:
+        MODULE: Servicio01
+        JAR_FILE: demo-0.0.1-SNAPSHOT.jar
+    environment:
+      <<: *lan-mysql-env
+      INSTANCE_ID: Servicio01-A
+      EUREKA_HOSTNAME: ${LAPTOP_B_IP:?Definir LAPTOP_B_IP}
+      EUREKA_INSTANCE_IP_ADDRESS: ${LAPTOP_B_IP:?Definir LAPTOP_B_IP}
+      EUREKA_INSTANCE_PORT: ${REPLICA_A_PORT:-8761}
+    ports: ["0.0.0.0:${REPLICA_A_PORT:-8761}:8761"]
+    healthcheck:
+      <<: *http-health
+      test: [CMD, curl, -fsS, --max-time, "3", http://localhost:8761/api/equipos]
+
+  servicio02:
+    <<: *java-lan
+    profiles: [laptop-b]
+    image: liga1-loadbalancer-demo/servicio02:etapa2
+    build:
+      context: ..
+      dockerfile: demo-loadbalancer/Dockerfile
+      args:
+        MODULE: Servicio02
+        JAR_FILE: Servicio02-0.0.1-SNAPSHOT.jar
+    environment:
+      <<: *lan-mysql-env
+      EUREKA_HOSTNAME: ${LAPTOP_B_IP:?Definir LAPTOP_B_IP}
+      EUREKA_INSTANCE_IP_ADDRESS: ${LAPTOP_B_IP:?Definir LAPTOP_B_IP}
+      EUREKA_INSTANCE_PORT: ${SERVICIO02_PORT:-8762}
+    ports: ["0.0.0.0:${SERVICIO02_PORT:-8762}:8762"]
+    healthcheck:
+      <<: *http-health
+      test: [CMD, curl, -fsS, --max-time, "3", http://localhost:8762/api/partidos]
+
+  # --- Laptop C: Servicio01-B (:8761) y Servicio03 (:8763) ---
+  servicio01-b:
+    <<: *java-lan
+    profiles: [laptop-c]
+    image: liga1-loadbalancer-demo/servicio01:etapa2
+    build:
+      context: ..
+      dockerfile: demo-loadbalancer/Dockerfile
+      args:
+        MODULE: Servicio01
+        JAR_FILE: demo-0.0.1-SNAPSHOT.jar
+    environment:
+      <<: *lan-mysql-env
+      INSTANCE_ID: Servicio01-B
+      EUREKA_HOSTNAME: ${LAPTOP_C_IP:?Definir LAPTOP_C_IP}
+      EUREKA_INSTANCE_IP_ADDRESS: ${LAPTOP_C_IP:?Definir LAPTOP_C_IP}
+      EUREKA_INSTANCE_PORT: ${REPLICA_B_PORT:-8761}
+    ports: ["0.0.0.0:${REPLICA_B_PORT:-8761}:8761"]
+    healthcheck:
+      <<: *http-health
+      test: [CMD, curl, -fsS, --max-time, "3", http://localhost:8761/api/equipos]
+
+  servicio03:
+    <<: *java-lan
+    profiles: [laptop-c]
+    image: liga1-loadbalancer-demo/servicio03:etapa2
+    build:
+      context: ..
+      dockerfile: demo-loadbalancer/Dockerfile
+      args:
+        MODULE: Servicio03
+        JAR_FILE: Servicio03-0.0.1-SNAPSHOT.jar
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65.0
+      EUREKA_URL: http://${LAPTOP_A_IP:?Definir LAPTOP_A_IP}:${EUREKA_PORT:-8760}/eureka/
+      EUREKA_PREFER_IP: "true"
+      EUREKA_HOSTNAME: ${LAPTOP_C_IP:?Definir LAPTOP_C_IP}
+      EUREKA_INSTANCE_IP_ADDRESS: ${LAPTOP_C_IP:?Definir LAPTOP_C_IP}
+      EUREKA_INSTANCE_PORT: ${SERVICIO03_PORT:-8763}
+    ports: ["0.0.0.0:${SERVICIO03_PORT:-8763}:8763"]
+    healthcheck:
+      <<: *http-health
+      test: [CMD, curl, -fsS, --max-time, "3", http://localhost:8763/api/tabla-posiciones]
+
+networks:
+  lan:
+    driver: bridge
+
+volumes:
+  mysql-lan-data:

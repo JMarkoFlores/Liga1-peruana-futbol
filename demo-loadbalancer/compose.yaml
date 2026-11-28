@@ -152,9 +152,12 @@ services:
         MODULE: Servicio03
         JAR_FILE: Servicio03-0.0.1-SNAPSHOT.jar
     environment:
-      <<: *business-env
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65.0
       EUREKA_HOSTNAME: servicio03
-    depends_on: *business-depends
+    depends_on:
+      eureka:
+        condition: service_healthy
     healthcheck:
       <<: *http-health
       test: [CMD, curl, -fsS, --max-time, "3", http://localhost:8763/api/tabla-posiciones]

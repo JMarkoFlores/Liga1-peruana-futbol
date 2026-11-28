@@ -4,6 +4,7 @@ Dos procesos reales de Servicio01 comparten MySQL, se registran en Eureka y
 responden a través de `http://localhost:8080/api/equipos`. Cada respuesta incluye
 `X-Instancia`, generado por Servicio01 a partir de su ID Eureka.
 Los resultados de ejecución se mantienen en [ESTADO.md](./docs/ESTADO.md).
+Para desplegar en tres laptops sobre la misma LAN, consultar [DESPLIEGUE-LAN.md](./docs/DESPLIEGUE-LAN.md) y [compose.lan.yaml](./compose.lan.yaml).
 La [guía de demostración](./docs/DEMOSTRACION.md) reúne el guion, Runner, regresión,
 persistencia, capturas reales y pendientes de la auditoría de etapa 4.
 
