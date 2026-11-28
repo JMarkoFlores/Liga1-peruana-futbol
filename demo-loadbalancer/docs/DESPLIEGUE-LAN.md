@@ -1,188 +1,296 @@
-# Despliegue y prueba LAN en tres laptops
+# Guía 2 — Presentación presencial en la misma red local (LAN)
 
-Configuración distribuida mediante [compose.lan.yaml](../compose.lan.yaml) (`liga1-lan-demo`) con volumen independiente `liga1-lan-demo_mysql-lan-data` y esquema MySQL **`sistema`**. Conserva operativo [compose.yaml](../compose.yaml) para ejecución local en un solo equipo.
+> **Cuándo usar esta guía:** El **día de la presentación presencial**, cuando las tres laptops están conectadas a la **misma red Wi-Fi o Ethernet** usando sus direcciones **IPv4 locales**. Esta guía es autosuficiente y no requiere Tailscale. Para ensayos remotos desde casas distintas, usar [ENSAYO-REMOTO-TAILSCALE.md](./ENSAYO-REMOTO-TAILSCALE.md).
 
-## 1. Preparación
+Despliegue distribuido con [compose.lan.yaml](../compose.lan.yaml) (`liga1-lan-demo`), volumen independiente `liga1-lan-demo_mysql-lan-data` y esquema MySQL **`sistema`**.
 
-### 1.1 Misma versión del código en las tres laptops
+---
 
-En **Laptop A, Laptop B y Laptop C**, verificar que la rama, el commit y el estado coincidan exactamente antes de construir (si se sincroniza sin `push`, usar el archivo `.bundle` en Laptop B y Laptop C):
+## Lista de preparación antes de llegar (A, B y C)
 
-```powershell
-git branch --show-current
-git rev-parse HEAD
-git status -sb
-```
+Completar **en casa antes de la exposición** (evita depender de internet en el aula):
 
-El SHA devuelto por `git rev-parse HEAD` debe ser idéntico en las tres laptops y la rama activa debe ser `implementacion-liga1-lan`.
-
-### 1.2 Preparar `.env.lan` y cargar variables PowerShell
-
-Copiar [.env.lan.example](../.env.lan.example) a `demo-loadbalancer/.env.lan` (ignorado por Git) en las tres laptops con las **mismas** IPs LAN y credenciales MySQL:
-
-```powershell
-Copy-Item demo-loadbalancer/.env.lan.example demo-loadbalancer/.env.lan
-```
-
-Editar `LAPTOP_A_IP`, `LAPTOP_B_IP`, `LAPTOP_C_IP`, `MYSQL_ROOT_PASSWORD` y `MYSQL_PASSWORD`. El esquema utilizado por `mysql`, `Servicio01` y `Servicio02` es **`sistema`** (`MYSQL_DATABASE=sistema`), inicializado automáticamente al crear `liga1-lan-demo_mysql-lan-data` con [script_sistema_bd.sql](../../Servicio01/script_sistema_bd.sql) y [99-demo-ready.sql](../mysql/99-demo-ready.sql).
-
-En **cualquier sesión PowerShell** de las laptops A, B o C (desde la raíz del repositorio), cargar en variables las IPs y puertos configurados en `demo-loadbalancer/.env.lan` sin imprimir contraseñas:
-
-```powershell
-$lanCfg = @{}
-foreach ($line in Get-Content -LiteralPath 'demo-loadbalancer/.env.lan') {
-    if ($line -match '^\s*([A-Z0-9_]+)=(.+)$') { $lanCfg[$Matches[1]] = $Matches[2].Trim() }
-}
-$laptopA        = $lanCfg['LAPTOP_A_IP']
-$laptopB        = $lanCfg['LAPTOP_B_IP']
-$laptopC        = $lanCfg['LAPTOP_C_IP']
-$mysqlPort      = [int]($lanCfg['MYSQL_PORT']      | ForEach-Object { if ($_) { $_ } else { 3306 } })
-$eurekaPort     = [int]($lanCfg['EUREKA_PORT']     | ForEach-Object { if ($_) { $_ } else { 8760 } })
-$gatewayPort    = [int]($lanCfg['GATEWAY_PORT']    | ForEach-Object { if ($_) { $_ } else { 8080 } })
-$replicaAPort   = [int]($lanCfg['REPLICA_A_PORT']  | ForEach-Object { if ($_) { $_ } else { 8761 } })
-$servicio02Port = [int]($lanCfg['SERVICIO02_PORT'] | ForEach-Object { if ($_) { $_ } else { 8762 } })
-$replicaBPort   = [int]($lanCfg['REPLICA_B_PORT']  | ForEach-Object { if ($_) { $_ } else { 8761 } })
-$servicio03Port = [int]($lanCfg['SERVICIO03_PORT'] | ForEach-Object { if ($_) { $_ } else { 8763 } })
-$gatewayUrl     = "http://${laptopA}:${gatewayPort}"
-$eurekaUrl      = "http://${laptopA}:${eurekaPort}"
-```
-
-### 1.3 Distribución de roles y detección de puertos ocupados
-
-| Laptop | Perfil Compose | Servicios y variables de puerto |
-| --- | --- | --- |
-| **Laptop A** | `laptop-a` | `mysql` (`$mysqlPort`), `eureka` (`$eurekaPort`), `gateway` (`$gatewayPort`) |
-| **Laptop B** | `laptop-b` | `servicio01-a` (`Servicio01-A`, `$replicaAPort`), `servicio02` (`$servicio02Port`) |
-| **Laptop C** | `laptop-c` | `servicio01-b` (`Servicio01-B`, `$replicaBPort`), `servicio03` (`$servicio03Port`) + Navegador / Postman |
-
-Antes de levantar los contenedores, comprobar en cada laptop (con las variables cargadas) que sus puertos no estén ocupados:
-
-```powershell
-# Laptop A:
-Get-NetTCPConnection -State Listen -LocalPort $mysqlPort,$eurekaPort,$gatewayPort -ErrorAction SilentlyContinue
-# Laptop B:
-Get-NetTCPConnection -State Listen -LocalPort $replicaAPort,$servicio02Port -ErrorAction SilentlyContinue
-# Laptop C:
-Get-NetTCPConnection -State Listen -LocalPort $replicaBPort,$servicio03Port -ErrorAction SilentlyContinue
-```
-
-Si algún puerto aparece ocupado (por ejemplo, MySQL local o una demo previa), detener el servicio previo o ajustar la variable de puerto correspondiente en `demo-loadbalancer/.env.lan` en **las tres laptops**. Habilitar reglas de entrada del firewall en la subred LAN para los puertos de cada laptop.
-
-### 1.4 Orden de arranque y conectividad entre componentes
-
-Ejecutar desde la raíz del repositorio:
-
-1. **Laptop A (iniciar primero y esperar `healthy`):**
+1. **Herramientas instaladas y comprobadas en A, B y C:**
    ```powershell
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a up -d --build --wait --wait-timeout 240
+   git --version
+   docker --version
+   docker compose version
    ```
-2. **Laptop B (comprobar alcance TCP a MySQL y Eureka de Laptop A, luego iniciar):**
+   Confirmar que Docker Desktop tiene activo el **motor Linux**.
+2. **Mismo código y mismo commit (`implementacion-liga1-lan`) en A, B y C:**
    ```powershell
+   git fetch origin
+   git checkout implementacion-liga1-lan
+   git pull --ff-only origin implementacion-liga1-lan
+   git rev-parse HEAD
+   git status -sb
+   ```
+   Confirmar que las tres laptops devuelven exactamente el mismo SHA.
+3. **Imágenes Docker preconstruidas por rol (para operar sin internet):**
+   - **Laptop A:** copiar `.env.lan.example` a `.env.lan` temporalmente si aún no existe y construir `laptop-a`:
+     ```powershell
+     docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a build
+     docker images | Select-String "liga1-loadbalancer-demo|mysql"
+     ```
+   - **Laptop B:**
+     ```powershell
+     docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-b build
+     docker images | Select-String "liga1-loadbalancer-demo"
+     ```
+   - **Laptop C:**
+     ```powershell
+     docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c build
+     docker images | Select-String "liga1-loadbalancer-demo"
+     ```
+4. **Postman preparado en Laptop C:** dejar importados [Liga1-LoadBalancer.postman_collection.json](../postman/Liga1-LoadBalancer.postman_collection.json) y [Liga1-LAN.postman_environment.json](../postman/Liga1-LAN.postman_environment.json) en Postman Desktop.
+5. **Respaldar el `.env.lan` del ensayo remoto (si existe):** antes de editar las IP locales en el lugar de la presentación, guardar un respaldo local fuera de Git:
+   ```powershell
+   if (Test-Path 'demo-loadbalancer/.env.lan') {
+       Copy-Item demo-loadbalancer/.env.lan demo-loadbalancer/.env.lan.tailscale.bak -Force
+   }
+   ```
+
+---
+
+## Roles, orden de arranque y avisos: A → B → C
+
+| Orden | Laptop | Perfil Compose | Servicios y puertos TCP | Aviso |
+| :---: | --- | --- | --- | --- |
+| **1** | **Laptop A — Daniel** | `laptop-a` | `mysql` (`3306`), `eureka` (`8760`), `gateway` (`8080`) | Avisa a **B** cuando los 3 contenedores estén `healthy` |
+| **2** | **Laptop B — Equipos y Partidos** | `laptop-b` | `servicio01-a` (`Servicio01-A`, `8761`), `servicio02` (`8762`) | Avisa a **C** cuando `Servicio01-A` y `Servicio02` estén `UP` en Eureka |
+| **3** | **Laptop C — Equipos, Tabla y demo** | `laptop-c` | `servicio01-b` (`Servicio01-B`, `8761`), `servicio03` (`8763`) + Postman / Navegador | Verifica sus servicios, actualiza `baseUrl` y prueba el portal |
+
+---
+
+## Al llegar al lugar: pasos por laptop
+
+### Laptop A — Daniel (MySQL, Eureka y Gateway)
+
+1. **Identificar la IPv4 local** de la interfaz Wi-Fi o Ethernet conectada a la red compartida (descartar `100.x` de Tailscale o `169.254.x`):
+   ```powershell
+   Get-NetIPAddress -AddressFamily IPv4 |
+     Where-Object { $_.InterfaceAlias -match 'Wi-Fi|Ethernet' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } |
+     Select-Object InterfaceAlias, IPAddress
+   ```
+   Recopilar las IPv4 locales de **B** y **C** y pasar las tres IP al grupo.
+2. **Respaldar `.env.lan` remoto (si existe) y actualizar con las IP locales:**
+   ```powershell
+   if (Test-Path 'demo-loadbalancer/.env.lan') {
+       Copy-Item demo-loadbalancer/.env.lan demo-loadbalancer/.env.lan.tailscale.bak -Force
+   } else {
+       Copy-Item demo-loadbalancer/.env.lan.example demo-loadbalancer/.env.lan
+   }
+   ```
+   Editar `demo-loadbalancer/.env.lan` poniendo en `LAPTOP_A_IP`, `LAPTOP_B_IP`, `LAPTOP_C_IP` las IPv4 locales reales. Distinguir:
+   - `MYSQL_PASSWORD`: clave de aplicación compartida por A, B y C (no cambiarla si el volumen `liga1-lan-demo_mysql-lan-data` ya fue inicializado; las variables de MySQL solo se aplican al crear el volumen).
+   - `MYSQL_ROOT_PASSWORD`: clave root usada únicamente por MySQL en A.
+3. **Cargar variables PowerShell y liberar puertos si hay una demo previa activa:**
+   ```powershell
+   $lanCfg = @{}
+   foreach ($line in Get-Content -LiteralPath 'demo-loadbalancer/.env.lan') {
+       if ($line -match '^\s*([A-Z0-9_]+)=(.+)$') { $lanCfg[$Matches[1]] = $Matches[2].Trim() }
+   }
+   $laptopA        = $lanCfg['LAPTOP_A_IP']
+   $laptopB        = $lanCfg['LAPTOP_B_IP']
+   $laptopC        = $lanCfg['LAPTOP_C_IP']
+   $mysqlPort      = [int]($lanCfg['MYSQL_PORT']      | ForEach-Object { if ($_) { $_ } else { 3306 } })
+   $eurekaPort     = [int]($lanCfg['EUREKA_PORT']     | ForEach-Object { if ($_) { $_ } else { 8760 } })
+   $gatewayPort    = [int]($lanCfg['GATEWAY_PORT']    | ForEach-Object { if ($_) { $_ } else { 8080 } })
+   $replicaAPort   = [int]($lanCfg['REPLICA_A_PORT']  | ForEach-Object { if ($_) { $_ } else { 8761 } })
+   $servicio02Port = [int]($lanCfg['SERVICIO02_PORT'] | ForEach-Object { if ($_) { $_ } else { 8762 } })
+   $replicaBPort   = [int]($lanCfg['REPLICA_B_PORT']  | ForEach-Object { if ($_) { $_ } else { 8761 } })
+   $servicio03Port = [int]($lanCfg['SERVICIO03_PORT'] | ForEach-Object { if ($_) { $_ } else { 8763 } })
+   $gatewayUrl     = "http://${laptopA}:${gatewayPort}"
+   $eurekaUrl      = "http://${laptopA}:${eurekaPort}"
+
+   # Si la demo local de un solo equipo estaba corriendo, detenerla sin -v para liberar 8080/8760:
+   if (Test-Path 'demo-loadbalancer/.env') {
+       docker compose --env-file demo-loadbalancer/.env -f demo-loadbalancer/compose.yaml --profile sistema-completo down
+   }
+   Get-NetTCPConnection -State Listen -LocalPort $mysqlPort,$eurekaPort,$gatewayPort -ErrorAction SilentlyContinue
+   ```
+4. **Recrear y arrancar MySQL, Eureka y Gateway conservando el volumen de MySQL** (el flag `--force-recreate` aplica las nuevas IP locales reemplazando las de Tailscale sin tocar `liga1-lan-demo_mysql-lan-data`, y `--no-build` reutiliza las imágenes preconstruidas aunque no haya internet):
+   ```powershell
+   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a up -d --no-build --force-recreate --wait --wait-timeout 240
+   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a ps
+   ```
+   *(Si aún no se construyeron las imágenes en A, omitir `--no-build` y usar `--build`.)*
+5. **Visto bueno para B:** confirmar que `mysql`, `eureka` y `gateway` aparecen `healthy` y que `Invoke-WebRequest "$eurekaUrl/eureka/apps" -UseBasicParsing` devuelve `200`. **Avisar a Laptop B.**
+
+---
+
+### Laptop B — Equipos y Partidos (`Servicio01-A` y `Servicio02`)
+
+1. **Comprobar red local e IPv4** (debe estar en la misma subred que A) y enviar la IPv4 local a Daniel:
+   ```powershell
+   Get-NetIPAddress -AddressFamily IPv4 |
+     Where-Object { $_.InterfaceAlias -match 'Wi-Fi|Ethernet' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } |
+     Select-Object InterfaceAlias, IPAddress
+   ```
+2. **Respaldar `.env.lan` remoto (si existe), actualizar con las IP locales y cargar variables:**
+   ```powershell
+   if (Test-Path 'demo-loadbalancer/.env.lan') {
+       Copy-Item demo-loadbalancer/.env.lan demo-loadbalancer/.env.lan.tailscale.bak -Force
+   } else {
+       Copy-Item demo-loadbalancer/.env.lan.example demo-loadbalancer/.env.lan
+   }
+   ```
+   Editar `LAPTOP_A_IP`, `LAPTOP_B_IP`, `LAPTOP_C_IP` y verificar la misma `MYSQL_PASSWORD` de aplicación que A. Luego cargar las variables:
+   ```powershell
+   $lanCfg = @{}
+   foreach ($line in Get-Content -LiteralPath 'demo-loadbalancer/.env.lan') {
+       if ($line -match '^\s*([A-Z0-9_]+)=(.+)$') { $lanCfg[$Matches[1]] = $Matches[2].Trim() }
+   }
+   $laptopA        = $lanCfg['LAPTOP_A_IP']
+   $laptopB        = $lanCfg['LAPTOP_B_IP']
+   $laptopC        = $lanCfg['LAPTOP_C_IP']
+   $mysqlPort      = [int]($lanCfg['MYSQL_PORT']      | ForEach-Object { if ($_) { $_ } else { 3306 } })
+   $eurekaPort     = [int]($lanCfg['EUREKA_PORT']     | ForEach-Object { if ($_) { $_ } else { 8760 } })
+   $replicaAPort   = [int]($lanCfg['REPLICA_A_PORT']  | ForEach-Object { if ($_) { $_ } else { 8761 } })
+   $servicio02Port = [int]($lanCfg['SERVICIO02_PORT'] | ForEach-Object { if ($_) { $_ } else { 8762 } })
+   $eurekaUrl      = "http://${laptopA}:${eurekaPort}"
+   ```
+3. **Probar conectividad hacia A y liberar puertos locales si había una demo previa:**
+   ```powershell
+   Get-NetTCPConnection -State Listen -LocalPort $replicaAPort,$servicio02Port -ErrorAction SilentlyContinue
    Test-NetConnection $laptopA -Port $mysqlPort
    Test-NetConnection $laptopA -Port $eurekaPort
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-b up -d --build --wait --wait-timeout 240
    ```
-3. **Laptop C (comprobar alcance TCP a Laptop A y Laptop B, luego iniciar):**
+4. **Recrear y arrancar `laptop-b` con las IP locales:**
    ```powershell
+   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-b up -d --no-build --force-recreate --wait --wait-timeout 240
+   ```
+5. **Confirmar registros en Eureka antes de avisar a C:**
+   ```powershell
+   (Invoke-RestMethod "$eurekaUrl/eureka/apps" -Headers @{Accept='application/json'}).applications.application |
+     ForEach-Object { $n=$_.name; $_.instance | ForEach-Object { "$n | $($_.instanceId) | $($_.status) | $($_.hostName) / $($_.ipAddr):$($_.port.'$')" } }
+   ```
+   Verificar `Servicio01-A` (`${laptopB}:${replicaAPort}`) y `Servicio02` (`${laptopB}:${servicio02Port}`) en estado `UP`. **Avisar a Laptop C.**
+
+---
+
+### Laptop C — Equipos, Tabla de Posiciones y demostración (`Servicio01-B` y `Servicio03`)
+
+1. **Comprobar IPv4 local**, respaldar `.env.lan` remoto (si existe), actualizar `LAPTOP_A_IP`, `LAPTOP_B_IP`, `LAPTOP_C_IP` con las IP locales y cargar variables:
+   ```powershell
+   if (Test-Path 'demo-loadbalancer/.env.lan') {
+       Copy-Item demo-loadbalancer/.env.lan demo-loadbalancer/.env.lan.tailscale.bak -Force
+   } else {
+       Copy-Item demo-loadbalancer/.env.lan.example demo-loadbalancer/.env.lan
+   }
+   ```
+   ```powershell
+   $lanCfg = @{}
+   foreach ($line in Get-Content -LiteralPath 'demo-loadbalancer/.env.lan') {
+       if ($line -match '^\s*([A-Z0-9_]+)=(.+)$') { $lanCfg[$Matches[1]] = $Matches[2].Trim() }
+   }
+   $laptopA        = $lanCfg['LAPTOP_A_IP']
+   $laptopB        = $lanCfg['LAPTOP_B_IP']
+   $laptopC        = $lanCfg['LAPTOP_C_IP']
+   $mysqlPort      = [int]($lanCfg['MYSQL_PORT']      | ForEach-Object { if ($_) { $_ } else { 3306 } })
+   $eurekaPort     = [int]($lanCfg['EUREKA_PORT']     | ForEach-Object { if ($_) { $_ } else { 8760 } })
+   $gatewayPort    = [int]($lanCfg['GATEWAY_PORT']    | ForEach-Object { if ($_) { $_ } else { 8080 } })
+   $replicaAPort   = [int]($lanCfg['REPLICA_A_PORT']  | ForEach-Object { if ($_) { $_ } else { 8761 } })
+   $servicio02Port = [int]($lanCfg['SERVICIO02_PORT'] | ForEach-Object { if ($_) { $_ } else { 8762 } })
+   $replicaBPort   = [int]($lanCfg['REPLICA_B_PORT']  | ForEach-Object { if ($_) { $_ } else { 8761 } })
+   $servicio03Port = [int]($lanCfg['SERVICIO03_PORT'] | ForEach-Object { if ($_) { $_ } else { 8763 } })
+   $gatewayUrl     = "http://${laptopA}:${gatewayPort}"
+   $eurekaUrl      = "http://${laptopA}:${eurekaPort}"
+   ```
+2. **Comprobar conectividad con A y B y puertos locales libres:**
+   ```powershell
+   Get-NetTCPConnection -State Listen -LocalPort $replicaBPort,$servicio03Port -ErrorAction SilentlyContinue
    Test-NetConnection $laptopA -Port $mysqlPort
    Test-NetConnection $laptopA -Port $eurekaPort
    Test-NetConnection $laptopA -Port $gatewayPort
    Test-NetConnection $laptopB -Port $replicaAPort
    Test-NetConnection $laptopB -Port $servicio02Port
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c up -d --build --wait --wait-timeout 240
    ```
-4. **Comprobación desde Laptop A hacia los servicios publicados en Laptop B y Laptop C:**
+3. **Recrear y arrancar `laptop-c` con las IP locales:**
    ```powershell
-   Test-NetConnection $laptopB -Port $replicaAPort
-   Test-NetConnection $laptopB -Port $servicio02Port
-   Test-NetConnection $laptopC -Port $replicaBPort
-   Test-NetConnection $laptopC -Port $servicio03Port
-   Invoke-WebRequest "http://${laptopB}:${replicaAPort}/api/equipos" -UseBasicParsing | Select-Object StatusCode
-   Invoke-WebRequest "http://${laptopB}:${servicio02Port}/api/partidos" -UseBasicParsing | Select-Object StatusCode
-   Invoke-WebRequest "http://${laptopC}:${replicaBPort}/api/equipos" -UseBasicParsing | Select-Object StatusCode
-   Invoke-WebRequest "http://${laptopC}:${servicio03Port}/api/tabla-posiciones" -UseBasicParsing | Select-Object StatusCode
+   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c up -d --no-build --force-recreate --wait --wait-timeout 240
    ```
+4. **Verificar todos los registros `UP` en Eureka** (y desde A comprobar alcance hacia `$laptopB` y `$laptopC`):
+   ```powershell
+   (Invoke-RestMethod "$eurekaUrl/eureka/apps" -Headers @{Accept='application/json'}).applications.application |
+     ForEach-Object { $n=$_.name; $_.instance | ForEach-Object { "$n | $($_.instanceId) | $($_.status) | $($_.hostName) / $($_.ipAddr):$($_.port.'$')" } }
+   ```
+5. **Actualizar Postman y probar el portal en el navegador antes de exponer:**
+   - En Postman (**Liga1 - LAN (ejemplo)**), cambiar `baseUrl` al valor de `$gatewayUrl` (`http://<IP_LOCAL_A>:<GATEWAY_PORT>`).
+   - Abrir en el navegador de Laptop C:
+     - `$gatewayUrl/` (Portal principal)
+     - `$gatewayUrl/equipos.html`
+     - `$gatewayUrl/registro.html`
+     - `$gatewayUrl/tabla.html`
+     - `$gatewayUrl/dashboard.html`
+     - `$eurekaUrl/` (Panel de Eureka)
 
-### 1.5 Verificar instancias `UP` en Eureka con IP LAN y puerto publicado
+---
 
-Desde Laptop C (con las variables cargadas):
+## Si el Wi-Fi del lugar bloquea comunicación entre laptops o cambia la red
 
+- **Síntoma (aislamiento de clientes / AP isolation):** las tres laptops tienen IP en la misma subred, pero `Test-NetConnection` entre ellas falla aunque los puertos estén escuchando y el firewall permita la subred local.
+- **Acción inmediata:**
+  1. Conectar las tres laptops a una red alternativa sin aislamiento (por ejemplo, punto de acceso móvil compartido desde un teléfono o un switch/router Ethernet propio).
+  2. Obtener las nuevas IPv4 locales en A, B y C y actualizar `LAPTOP_A_IP`, `LAPTOP_B_IP` y `LAPTOP_C_IP` en `demo-loadbalancer/.env.lan` en las tres máquinas.
+  3. Recrear los contenedores con `--force-recreate` en orden **A → B → C** (`up -d --no-build --force-recreate --wait`) — **sin `-v`**, conservando intacto el volumen `liga1-lan-demo_mysql-lan-data`.
+  4. Repetir las pruebas `Test-NetConnection` en B, C y A antes de continuar.
+
+---
+
+## Guion de pruebas en vivo desde Laptop C (red local)
+
+### 1. Calentamiento y serie de 12 GET por la misma URL
 ```powershell
-(Invoke-RestMethod "$eurekaUrl/eureka/apps" -Headers @{Accept='application/json'}).applications.application |
-  ForEach-Object { $n=$_.name; $_.instance | ForEach-Object { "$n | $($_.instanceId) | $($_.status) | $($_.hostName) / $($_.ipAddr):$($_.port.'$')" } }
+$expected = @('Servicio01-A', 'Servicio01-B')
+$seen = @{}
+$deadline = [DateTime]::UtcNow.AddSeconds(120)
+while ([DateTime]::UtcNow -lt $deadline) {
+    try {
+        $r = Invoke-WebRequest "$gatewayUrl/api/equipos" -UseBasicParsing -TimeoutSec 5 -Headers @{ Accept = 'application/json' }
+        $id = $r.Headers['X-Instancia']
+        if ($r.StatusCode -eq 200 -and $id -in $expected) {
+            $seen[$id] = $true
+            Write-Output "Warmup OK: 200 X-Instancia=$id"
+            if ($seen.Count -eq 2) { break }
+        }
+    } catch {
+        Write-Output "Fallo transitorio en calentamiento: $($_.Exception.Message)"
+    }
+    Start-Sleep -Seconds 2
+}
+if ($seen.Count -lt 2) {
+    throw "No se observaron respuestas 200 de Servicio01-A y Servicio01-B; no iniciar la serie."
+}
+Write-Output "Habilitada la serie de 12 GET."
 ```
+Ejecutar en **Postman Runner** (carpeta **02 - Serie de balanceo**, entorno **Liga1 - LAN (ejemplo)**, **12 iteraciones**, **Delay 100 ms**) o con Newman:
+```powershell
+npm.cmd exec --yes --package=newman@6.2.3 -- newman run demo-loadbalancer/postman/Liga1-LoadBalancer.postman_collection.json -e demo-loadbalancer/postman/Liga1-LAN.postman_environment.json --env-var "baseUrl=$gatewayUrl" --folder "02 - Serie de balanceo" -n 12 --delay-request 100 --timeout-request 5000 --timeout-script 5000
+```
+**Evidencia a guardar:** captura del Runner/Newman con **12 HTTP 200**, **53 aserciones aprobadas**, **0 fallos** y conteos de `Servicio01-A` y `Servicio01-B`.
 
-Confirmar `UP` para:
-- `PASARELA-GATEWAY` (`${laptopA}:${gatewayPort}`)
-- `SERVICIO01`: `Servicio01-A` (`${laptopB}:${replicaAPort}`) y `Servicio01-B` (`${laptopC}:${replicaBPort}`)
-- `SERVICIO02` (`${laptopB}:${servicio02Port}`)
-- `SERVICIO03` (`${laptopC}:${servicio03Port}`)
+### 2. Registro de partido, tabla de posiciones y llamada `Servicio03 → Servicio02`
+Comprobar después de que `servicio03` esté `healthy`:
+```powershell
+$refTabla   = (Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing -Headers @{Accept='application/json'}).Content
+$refResumen = (Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing -Headers @{Accept='application/json'}).Content
 
-## 2. Balanceo desde Laptop C (Postman / Newman)
+$payload = '{"equipoLocal":"Universitario","equipoVisitante":"Alianza Lima","golesLocal":3,"golesVisitante":0,"fecha":"2026-02-22","jornada":4}'
+$created = Invoke-WebRequest "$gatewayUrl/api/partidos" -Method Post -ContentType "application/json" -Body $payload -UseBasicParsing
+$matchId = ($created.Content | ConvertFrom-Json).id
+Write-Output "Registro: HTTP $($created.StatusCode) id=$matchId"
 
-1. Importar en Postman Desktop la colección [Liga1-LoadBalancer.postman_collection.json](../postman/Liga1-LoadBalancer.postman_collection.json) y el entorno [Liga1-LAN.postman_environment.json](../postman/Liga1-LAN.postman_environment.json), ajustando `baseUrl` al valor de `$gatewayUrl` (`http://${laptopA}:${gatewayPort}`).
-2. **Calentamiento previo obligatorio con tolerancia a fallos transitorios:** esperar en un plazo acotado (120 s) hasta que el Gateway responda **HTTP 200** tanto con `Servicio01-A` como con `Servicio01-B` en `X-Instancia`. **No habilitar ni iniciar** la serie de 12 GET si no se observaron ambas identidades con 200:
-   ```powershell
-   $expected = @('Servicio01-A', 'Servicio01-B')
-   $seen = @{}
-   $deadline = [DateTime]::UtcNow.AddSeconds(120)
-   while ([DateTime]::UtcNow -lt $deadline) {
-       try {
-           $r = Invoke-WebRequest "$gatewayUrl/api/equipos" -UseBasicParsing -TimeoutSec 5 -Headers @{ Accept = 'application/json' }
-           $id = $r.Headers['X-Instancia']
-           if ($r.StatusCode -eq 200 -and $id -in $expected) {
-               $seen[$id] = $true
-               Write-Output "Warmup OK: 200 X-Instancia=$id"
-               if ($seen.Count -eq 2) { break }
-           }
-       } catch {
-           Write-Output "Fallo transitorio en calentamiento: $($_.Exception.Message)"
-       }
-       Start-Sleep -Seconds 2
-   }
-   if ($seen.Count -lt 2) {
-       throw "No se observaron respuestas 200 de ambas replicas (Servicio01-A y Servicio01-B) antes de iniciar la serie."
-   }
-   Write-Output "Habilitada la serie de 12 GET: ambas replicas respondieron 200."
-   ```
-3. Iniciar una **serie nueva de 12 GET** a `{{baseUrl}}/api/equipos`:
-   - En **Postman Runner:** carpeta **02 - Serie de balanceo**, única solicitud **GET equipos - medir reparto**, entorno **Liga1 - LAN (ejemplo)**, **12 iteraciones**, **Delay 100 ms**.
-   - Equivalente CLI con Newman desde Laptop C (usando `$gatewayUrl`):
-     ```powershell
-     npm.cmd exec --yes --package=newman@6.2.3 -- newman run demo-loadbalancer/postman/Liga1-LoadBalancer.postman_collection.json -e demo-loadbalancer/postman/Liga1-LAN.postman_environment.json --env-var "baseUrl=$gatewayUrl" --folder "02 - Serie de balanceo" -n 12 --delay-request 100 --timeout-request 5000 --timeout-script 5000
-     ```
-   - Verificar **12 HTTP 200**, **53 aserciones aprobadas**, **0 fallos** y conteos positivos para **ambas** réplicas (`Servicio01-A` y `Servicio01-B`, aceptando cualquier reparto que incluya ambas).
+Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -UseBasicParsing | Select-Object StatusCode, Content
+(Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing).Content | ConvertFrom-Json | Where-Object id -eq $matchId
+(Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing).Content | ConvertFrom-Json | Where-Object { $_.equipo -in @('Universitario','Alianza Lima') }
 
-## 3. Registro y comunicación (`Servicio03 -> Servicio02`)
+docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c logs --tail 15 servicio03
+```
+**Evidencia a guardar:** `HTTP 201`, `$matchId`, vista del partido en tabla/resumen y logs de `servicio03` (`Servicio03 -> Servicio02 GET http://Servicio02/api/partidos OK`).
 
-La tabla de posiciones se comprueba **después** de que `Servicio03` esté `healthy` y pueda consultar a `Servicio02` vía Eureka.
-
-1. **Guardar estado previo de tabla y resumen desde Laptop C:**
-   ```powershell
-   $refTabla   = (Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing -Headers @{Accept='application/json'}).Content
-   $refResumen = (Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing -Headers @{Accept='application/json'}).Content
-   ```
-2. **Registrar un partido de prueba por el Gateway (esperar `201` y guardar `$matchId`):**
-   ```powershell
-   $payload = '{"equipoLocal":"Universitario","equipoVisitante":"Alianza Lima","golesLocal":3,"golesVisitante":0,"fecha":"2026-02-22","jornada":4}'
-   $created = Invoke-WebRequest "$gatewayUrl/api/partidos" -Method Post -ContentType "application/json" -Body $payload -UseBasicParsing
-   $matchId = ($created.Content | ConvertFrom-Json).id
-   "$($created.StatusCode) id=$matchId $($created.Content)"
-   ```
-3. **Consultar el partido por ID, comprobar resumen y tabla de posiciones:**
-   ```powershell
-   Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -UseBasicParsing
-   (Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing).Content | ConvertFrom-Json | Where-Object id -eq $matchId
-   (Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing).Content | ConvertFrom-Json | Where-Object { $_.equipo -in @('Universitario','Alianza Lima') }
-   ```
-4. **Capturar evidencia `Servicio03 -> Servicio02` en Laptop C:**
-   ```powershell
-   docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c logs --tail 20 servicio03
-   ```
-
-## 4. Persistencia y limpieza
-
-1. **En Laptop A**, reiniciar MySQL de forma controlada **sin borrar el volumen** (`-v` prohibido) y esperar hasta que su estado vuelva a **`healthy`** antes de consultar desde Laptop C:
+### 3. Reinicio de MySQL en A conservando volumen, consulta por ID y limpieza
+1. **En Laptop A**, reiniciar `mysql` sin `-v` y esperar `healthy`:
    ```powershell
    docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a restart mysql
    $deadline = [DateTime]::UtcNow.AddSeconds(120)
@@ -191,10 +299,10 @@ La tabla de posiciones se comprueba **después** de que `Servicio03` esté `heal
        if ($mysqlHealth -eq 'healthy') { break }
        Start-Sleep -Seconds 2
    } while ([DateTime]::UtcNow -lt $deadline)
-   if ($mysqlHealth -ne 'healthy') { throw "MySQL no alcanzo healthy tras reiniciar: $mysqlHealth" }
+   if ($mysqlHealth -ne 'healthy') { throw "MySQL no alcanzo healthy: $mysqlHealth" }
    Write-Output "MySQL healthy confirmado."
    ```
-2. **Desde Laptop C** (una vez MySQL reportado `healthy` en Laptop A), consultar el mismo partido por ID tolerando la reconexión inicial del pool si hiciera falta:
+2. **En Laptop C**, consultar `$matchId`, eliminar **únicamente** ese registro de prueba y confirmar retorno exacto al estado previo:
    ```powershell
    $deadline = [DateTime]::UtcNow.AddSeconds(60)
    $persisted = $null
@@ -202,25 +310,25 @@ La tabla de posiciones se comprueba **después** de que `Servicio03` esté `heal
        try {
            $persisted = Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -UseBasicParsing -Headers @{Accept='application/json'}
            if ($persisted.StatusCode -eq 200) { break }
-       } catch {
-           Start-Sleep -Seconds 2
-       }
+       } catch { Start-Sleep -Seconds 2 }
    }
-   if ($null -eq $persisted -or $persisted.StatusCode -ne 200) { throw "No se pudo consultar el partido $matchId tras reiniciar MySQL." }
-   "$($persisted.StatusCode) $($persisted.Content)"
-   ```
-3. **Eliminar únicamente el partido de prueba y verificar restauración exacta:**
-   ```powershell
-   Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -Method Delete -UseBasicParsing
+   if ($null -eq $persisted -or $persisted.StatusCode -ne 200) { throw "Fallo persistencia del partido $matchId." }
+   Write-Output "Persistencia OK: HTTP $($persisted.StatusCode) $($persisted.Content)"
+
+   $del = Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -Method Delete -UseBasicParsing
+   Write-Output "Eliminacion: HTTP $($del.StatusCode)"
+
    $afterTabla   = (Invoke-WebRequest "$gatewayUrl/api/tabla-posiciones" -UseBasicParsing -Headers @{Accept='application/json'}).Content
    $afterResumen = (Invoke-WebRequest "$gatewayUrl/api/partidos-resumen" -UseBasicParsing -Headers @{Accept='application/json'}).Content
-   "tabla_restaurada=$($afterTabla -eq $refTabla) resumen_restaurado=$($afterResumen -eq $refResumen)"
+   Write-Output "tabla_restaurada=$($afterTabla -eq $refTabla) resumen_restaurado=$($afterResumen -eq $refResumen)"
    ```
+**Evidencia a guardar:** estado `healthy` de MySQL en A, `HTTP 200` tras reinicio, `HTTP 204` en `DELETE` y `tabla_restaurada=True resumen_restaurado=True`.
 
-## 5. Detener conservando datos
+---
 
-En cada laptop con su perfil (`laptop-a`, `laptop-b` o `laptop-c`), sin `-v`:
+## Detener al finalizar la presentación (sin `-v`)
 
 ```powershell
+# En cada laptop según su perfil (laptop-a, laptop-b o laptop-c):
 docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile <rol> down
 ```

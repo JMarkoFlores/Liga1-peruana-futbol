@@ -7,6 +7,10 @@ réplicas de Servicio01, Docker aislado y una colección Postman. Consultar la
 [demostración y evidencias](./demo-loadbalancer/docs/DEMOSTRACION.md) y el
 [estado de auditoría y entrega](./demo-loadbalancer/docs/ESTADO.md).
 
+Para el despliegue distribuido en tres laptops:
+- [Guía 1 — Ensayo remoto desde casa con Tailscale](./demo-loadbalancer/docs/ENSAYO-REMOTO-TAILSCALE.md) *(usar únicamente en pruebas remotas desde casas distintas)*.
+- [Guía 2 — Presentación presencial en la misma red local](./demo-loadbalancer/docs/DESPLIEGUE-LAN.md) *(usar el día de la exposición con las tres laptops en la misma Wi-Fi/Ethernet)*.
+
 ---
 
 ## 🏛️ Arquitectura del Sistema
