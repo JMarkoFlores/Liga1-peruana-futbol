@@ -6,7 +6,89 @@ Despliegue distribuido con [compose.lan.yaml](../compose.lan.yaml) (`liga1-lan-d
 
 ---
 
-## Demostración breve (5 a 9 minutos)
+## Ensayo parcial con dos laptops (A y B)
+
+Daniel ejecuta `laptop-a` con MySQL, Eureka y Gateway. Alexis ejecuta `laptop-b` con Equipos (`Servicio01-A`) y Partidos (`Servicio02`). Usen este recorrido cuando la laptop C no esté disponible.
+
+### 1. Preparar A y B
+
+**Paso manual.** En ambos equipos, abran Docker Desktop, usen el mismo commit de `implementacion-liga1-lan` y ejecuten los comandos desde la raíz del repositorio. Si falta `demo-loadbalancer/.env.lan`, créenlo a partir de `demo-loadbalancer/.env.lan.example`. Mantengan los puertos de ejemplo para usar los comandos de abajo tal como están.
+
+- `LAPTOP_A_IP` y `LAPTOP_B_IP` deben contener las IPv4 reales de Tailscale, iguales en ambas copias. Para este ensayo, asignen a `LAPTOP_C_IP` el mismo valor que a `LAPTOP_A_IP`. Compose exige esa variable al leer el archivo y el perfil C queda apagado.
+- Usen el mismo `MYSQL_USER` y `MYSQL_PASSWORD` de aplicación en A y B. Conserven la contraseña root real en A. B puede dejar el valor de ejemplo de `MYSQL_ROOT_PASSWORD`.
+
+**Pegar el bloque completo.** En cada laptop, escriban la IPv4 de A y B cuando PowerShell la solicite. Mantengan abierta esa sesión para las pruebas.
+
+```powershell
+$ipA = Read-Host 'IPv4 Tailscale de A'
+$ipB = Read-Host 'IPv4 Tailscale de B'
+$gatewayUrl = "http://${ipA}:8080"
+```
+
+### 2. Arrancar A y después B
+
+**Ejecutar en A.** Esperar a que los tres servicios estén `healthy` antes de avisar a Alexis. Si la demo local ocupa `8080` o `8760`, ciérrenla primero conservando su volumen.
+
+```powershell
+docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a up -d --build --wait --wait-timeout 240
+```
+
+**Ejecutar una línea a la vez en B**, después del aviso de A. Ambos resultados deben mostrar `TcpTestSucceeded : True`.
+
+```powershell
+Test-NetConnection $ipA -Port 3306
+Test-NetConnection $ipA -Port 8760
+```
+
+**Ejecutar en B** cuando ambos puertos respondan. Avisar a Daniel cuando los dos servicios queden `healthy`.
+
+```powershell
+docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-b up -d --build --wait --wait-timeout 240
+```
+
+### 3. Comprobar el registro y el enrutamiento desde A
+
+**Paso manual.** Abrir en el navegador la IP de A en el puerto `8760`. En Eureka, comprobar que `SERVICIO01` (`Servicio01-A`) y `SERVICIO02` están `UP` y anuncian la IP de B. Guardar una captura.
+
+**Ejecutar en A.** Consultar Equipos por el Gateway. Esperar HTTP `200` y `X-Instancia: Servicio01-A`. Si Eureka ya muestra el servicio y el Gateway aún no responde, esperar unos segundos y repetir este GET. Si sigue fallando, comprobar desde A los puertos `8761` y `8762` de B con `Test-NetConnection`.
+
+```powershell
+curl.exe -sS -D - -o NUL "$gatewayUrl/api/equipos"
+```
+
+Este resultado demuestra que el Gateway en A atendió la solicitud mediante Equipos en B. La prueba entre ambas réplicas se ejecuta cuando esté disponible C.
+
+### 4. Registrar y consultar un partido desde A
+
+**Pegar el bloque completo una sola vez en A.** Debe aparecer `HTTP 201` al registrar y `HTTP 200` al consultar el mismo ID y marcador. Esto demuestra el flujo Gateway (A) → Partidos (B) → MySQL (A).
+
+```powershell
+$matchId = $null
+$payload = '{"equipoLocal":"Universitario","equipoVisitante":"Alianza Lima","golesLocal":3,"golesVisitante":0,"fecha":"2026-02-22","jornada":4}'
+$created = Invoke-WebRequest "$gatewayUrl/api/partidos" -Method Post -ContentType 'application/json' -Body $payload -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
+$matchId = ($created.Content | ConvertFrom-Json).id
+if ($created.StatusCode -ne 201 -or $matchId -le 0) { throw 'El registro no devolvió HTTP 201 con un ID válido.' }
+Write-Output "Registro: HTTP 201 | ID $matchId"
+$response = Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
+$partido = $response.Content | ConvertFrom-Json
+if ($response.StatusCode -ne 200 -or $partido.id -ne $matchId -or $partido.golesLocal -ne 3 -or $partido.golesVisitante -ne 0) { throw "La consulta no confirmó el marcador del ID $matchId." }
+Write-Output "Consulta: HTTP 200 | ID $matchId | Universitario 3-0 Alianza Lima"
+```
+
+**Paso manual.** Guardar la salida de HTTP `201` y `200` como evidencia. Si el bloque falla después del POST, revisar el ID o el listado antes de repetirlo para evitar duplicados.
+
+**Pegar el bloque completo en la misma sesión de A**, después de verificar que el ID corresponde al partido de prueba. Eliminar solo ese registro. El resultado esperado es `204`.
+
+```powershell
+if (-not $matchId -or $matchId -le 0) { throw 'Falta el ID del partido de prueba.' }
+(Invoke-WebRequest "$gatewayUrl/api/partidos/$matchId" -Method Delete -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop).StatusCode
+```
+
+**Alcance del ensayo.** Con A y B se comprueban el registro en Eureka, el enrutamiento a Equipos y la escritura y lectura de un marcador entre laptops. La serie de Postman con dos réplicas y la actualización de la tabla se comprueban con el recorrido A → B → C que sigue abajo.
+
+---
+
+## Demostración breve con tres laptops (5 a 9 minutos)
 
 **Antes de empezar.** Para el ensayo, usen las IPv4 de Tailscale. Completen el arranque **A → B → C** y las comprobaciones de red descritas más abajo. Dejen abiertos Eureka y Postman en C. Preparen el entorno de Postman con la URL del Gateway de A, seleccionen la carpeta **02 - Serie de balanceo** y completen el calentamiento hasta ver ambas réplicas. Mantengan abierta la sesión PowerShell de C con `$gatewayUrl` cargada.
 
