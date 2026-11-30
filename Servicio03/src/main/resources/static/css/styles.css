@@ -11,6 +11,22 @@ html.dark {
     color-scheme: dark;
 }
 
+/* Animación sutil para modales y tarjetas */
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.animate-fade-in {
+    animation: fadeIn 0.18s ease-out forwards;
+}
+
 /* Custom scrollbar para tablas y modales */
 ::-webkit-scrollbar {
     width: 6px;

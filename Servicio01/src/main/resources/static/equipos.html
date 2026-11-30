@@ -225,16 +225,29 @@
                     <!-- Barra de Título y Filtros -->
                     <div class="p-6 pb-0 flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div>
-                            <h3 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                                <span>🛡️</span> Equipos Registrados (<span id="totalEquiposContador">0</span>)
-                            </h3>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <h3 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                    <span>🛡️</span> Equipos Registrados (<span id="totalEquiposContador">0</span>)
+                                </h3>
+                                <span id="replicaBadge" class="hidden text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400"></span>
+                            </div>
                             <p class="text-xs text-slate-500 dark:text-slate-400">Listado de clubes que aparecen en el dropdown para crear partidos</p>
                         </div>
 
-                        <!-- Filtro de Búsqueda -->
-                        <div class="flex items-center gap-3">
-                            <input type="text" id="filtroTexto" oninput="filtrarEquipos()" placeholder="Buscar por nombre o ciudad..."
-                                   class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 w-64">
+                        <!-- Filtro de Búsqueda y Refrescar -->
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <span id="filtroEquiposResumen" class="hidden text-[11px] font-semibold text-slate-500 dark:text-slate-400"></span>
+                            <div class="relative">
+                                <input type="text" id="filtroTexto" oninput="filtrarEquipos()" placeholder="Buscar por nombre, ciudad o estadio..."
+                                       class="pl-4 pr-8 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 w-64">
+                                <button type="button" id="btnLimpiarFiltroEquipos" onclick="limpiarFiltroEquipos()" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-sm font-bold px-1" title="Limpiar búsqueda">×</button>
+                            </div>
+                            <button type="button" onclick="cargarEquipos()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition" title="Recargar lista y ver balanceo entre réplicas">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                                </svg>
+                                <span>Actualizar</span>
+                            </button>
                         </div>
                     </div>
 
@@ -279,11 +292,17 @@
 
         async function cargarEquipos() {
             try {
-                const res = await fetch(`${API_BASE}/equipos`);
+                const res = await fetch(`${API_BASE}/equipos`, { cache: 'no-store' });
                 if (!res.ok) throw new Error('Error al listar equipos');
+                const instancia = res.headers.get('X-Instancia');
+                const replicaBadge = document.getElementById('replicaBadge');
+                if (replicaBadge && instancia) {
+                    replicaBadge.textContent = `Atendido por ${instancia}`;
+                    replicaBadge.classList.remove('hidden');
+                }
                 equiposCache = await res.json();
                 document.getElementById('totalEquiposContador').textContent = equiposCache.length;
-                renderizarTabla(equiposCache);
+                filtrarEquipos();
             } catch (err) {
                 console.error(err);
                 showToast('Error al conectar con la API de equipos', 'error');
@@ -298,8 +317,13 @@
         }
 
         function filtrarEquipos() {
-            const query = document.getElementById('filtroTexto').value.trim().toLowerCase();
+            const input = document.getElementById('filtroTexto');
+            const clearBtn = document.getElementById('btnLimpiarFiltroEquipos');
+            const resumen = document.getElementById('filtroEquiposResumen');
+            const query = input.value.trim().toLowerCase();
             let filtrados = equiposCache;
+
+            if (clearBtn) clearBtn.classList.toggle('hidden', !query);
 
             if (query) {
                 filtrados = filtrados.filter(e =>
@@ -307,22 +331,46 @@
                     (e.ciudad && e.ciudad.toLowerCase().includes(query)) ||
                     (e.estadio && e.estadio.toLowerCase().includes(query))
                 );
+                if (resumen) {
+                    resumen.textContent = `${filtrados.length} de ${equiposCache.length}`;
+                    resumen.classList.remove('hidden');
+                }
+            } else if (resumen) {
+                resumen.classList.add('hidden');
             }
 
-            renderizarTabla(filtrados);
+            renderizarTabla(filtrados, Boolean(query));
         }
 
-        function renderizarTabla(equipos) {
+        function limpiarFiltroEquipos() {
+            const input = document.getElementById('filtroTexto');
+            if (input) {
+                input.value = '';
+                filtrarEquipos();
+                input.focus();
+            }
+        }
+
+        function renderizarTabla(equipos, hayFiltro = false) {
             const tbody = document.getElementById('tablaEquiposBody');
 
             if (!equipos || equipos.length === 0) {
-                tbody.innerHTML = `
-                    <tr>
-                        <td colspan="5" class="px-6 py-10 text-center text-slate-400 text-xs">
-                            No se encontraron equipos registrados.<br>Utiliza el formulario superior para registrar uno.
-                        </td>
-                    </tr>
-                `;
+                tbody.innerHTML = hayFiltro
+                    ? `
+                        <tr>
+                            <td colspan="5" class="px-6 py-10 text-center text-slate-400 text-xs space-y-2">
+                                <div>No se encontraron equipos que coincidan con tu búsqueda.</div>
+                                <button type="button" onclick="limpiarFiltroEquipos()" class="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline">Limpiar filtro</button>
+                            </td>
+                        </tr>
+                    `
+                    : `
+                        <tr>
+                            <td colspan="5" class="px-6 py-10 text-center text-slate-400 text-xs">
+                                No se encontraron equipos registrados.<br>Utiliza el formulario superior para registrar uno.
+                            </td>
+                        </tr>
+                    `;
                 return;
             }
 
@@ -332,24 +380,24 @@
                         ${idx + 1}
                     </td>
                     <td class="px-6 py-4 font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                        <span class="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400 font-black text-xs flex items-center justify-center">
-                            ${e.nombre.substring(0, 2).toUpperCase()}
+                        <span class="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400 font-black text-xs flex items-center justify-center flex-shrink-0">
+                            ${escapeHtml(getTeamInitials(e.nombre))}
                         </span>
-                        <span>${e.nombre}</span>
+                        <span>${escapeHtml(e.nombre)}</span>
                     </td>
                     <td class="px-6 py-4 text-xs text-slate-600 dark:text-slate-300">
-                        ${e.ciudad || '-'}
+                        ${escapeHtml(e.ciudad || '-')}
                     </td>
                     <td class="px-6 py-4 text-xs text-slate-600 dark:text-slate-300">
-                        ${e.estadio || '-'}
+                        ${escapeHtml(e.estadio || '-')}
                     </td>
                     <td class="px-6 py-4 text-right space-x-1">
-                        <button onclick="editarEquipo(${e.id})" class="p-2 rounded-lg text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50 transition" title="Editar equipo">
+                        <button onclick="editarEquipo(${Number(e.id)})" class="p-2 rounded-lg text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50 transition" title="Editar equipo">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                             </svg>
                         </button>
-                        <button onclick="confirmarEliminarEquipo(${e.id})" class="p-2 rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50 transition" title="Eliminar equipo">
+                        <button onclick="confirmarEliminarEquipo(${Number(e.id)})" class="p-2 rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50 transition" title="Eliminar equipo">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                             </svg>
@@ -366,6 +414,7 @@
             const nombre = document.getElementById('nombreEquipo').value.trim();
             const ciudad = document.getElementById('ciudadEquipo').value.trim();
             const estadio = document.getElementById('estadioEquipo').value.trim();
+            const btnSubmit = document.getElementById('btnSubmit');
 
             if (!nombre) {
                 showToast('El nombre del equipo es obligatorio', 'error');
@@ -377,6 +426,7 @@
             const url = esEdicion ? `${API_BASE}/equipos/${id}` : `${API_BASE}/equipos`;
             const method = esEdicion ? 'PUT' : 'POST';
 
+            setButtonLoading(btnSubmit, true, esEdicion ? 'Actualizando...' : 'Guardando...');
             try {
                 const res = await fetch(url, {
                     method,
@@ -396,6 +446,8 @@
             } catch (err) {
                 console.error(err);
                 showToast('Error al guardar el equipo: ' + err.message, 'error');
+            } finally {
+                setButtonLoading(btnSubmit, false);
             }
         }
 
@@ -438,9 +490,13 @@
             const equipo = equiposCache.find(e => e.id === id);
             const nombre = equipo ? equipo.nombre : `equipo #${id}`;
 
-            if (!confirm(`¿Estás seguro de que deseas eliminar el equipo "${nombre}"?`)) {
-                return;
-            }
+            const confirmado = await confirmAction({
+                title: 'Eliminar equipo',
+                message: `¿Estás seguro de que deseas eliminar el equipo "${nombre}"? Esta acción no se puede deshacer.`,
+                confirmText: 'Sí, eliminar',
+                danger: true
+            });
+            if (!confirmado) return;
 
             try {
                 const res = await fetch(`${API_BASE}/equipos/${id}`, { method: 'DELETE' });

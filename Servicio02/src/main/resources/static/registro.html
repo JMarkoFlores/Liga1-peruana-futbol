@@ -176,7 +176,7 @@
                                     </label>
                                     <a href="equipos.html" class="text-[11px] text-emerald-600 dark:text-emerald-400 hover:underline">+ Registrar equipo</a>
                                 </div>
-                                <select id="equipoLocal" required
+                                <select id="equipoLocal" required onchange="sincronizarSelectsEquipos()"
                                         class="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 transition text-sm">
                                     <option value="">Cargando equipos...</option>
                                 </select>
@@ -190,7 +190,7 @@
                                     </label>
                                     <a href="equipos.html" class="text-[11px] text-emerald-600 dark:text-emerald-400 hover:underline">+ Registrar equipo</a>
                                 </div>
-                                <select id="equipoVisitante" required
+                                <select id="equipoVisitante" required onchange="sincronizarSelectsEquipos()"
                                         class="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 transition text-sm">
                                     <option value="">Cargando equipos...</option>
                                 </select>
@@ -259,20 +259,31 @@
                     <div class="p-6 pb-0 flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div>
                             <h3 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                                <span>📋</span> Lista de Encuentros Registrados
+                                <span>📋</span> Lista de Encuentros Registrados (<span id="totalPartidosContador">0</span>)
                             </h3>
                             <p class="text-xs text-slate-500 dark:text-slate-400">Administra o modifica los marcadores de las jornadas</p>
                         </div>
 
                         <!-- Filtro de Búsqueda y Jornada -->
-                        <div class="flex items-center gap-3">
-                            <input type="text" id="filtroEquipo" oninput="filtrarPartidos()" placeholder="Buscar equipo..."
-                                   class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                            
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <span id="filtroPartidosResumen" class="hidden text-[11px] font-semibold text-slate-500 dark:text-slate-400"></span>
+                            <div class="relative">
+                                <input type="text" id="filtroEquipo" oninput="filtrarPartidos()" placeholder="Buscar equipo..."
+                                       class="pl-3 pr-7 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                <button type="button" id="btnLimpiarFiltroPartidos" onclick="limpiarFiltrosPartidos()" class="hidden absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-sm font-bold px-1" title="Limpiar filtros">×</button>
+                            </div>
+
                             <select id="filtroJornada" onchange="filtrarPartidos()"
                                     class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
                                 <option value="todas">Todas las Jornadas</option>
                             </select>
+
+                            <button type="button" onclick="cargarPartidos()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition" title="Recargar partidos">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                                </svg>
+                                <span>Actualizar</span>
+                            </button>
                         </div>
                     </div>
 
@@ -384,15 +395,39 @@
                 const opt = new Option(visitanteSeleccionado, visitanteSeleccionado, true, true);
                 selectVisitante.appendChild(opt);
             }
+
+            sincronizarSelectsEquipos();
+        }
+
+        function sincronizarSelectsEquipos() {
+            const selectLocal = document.getElementById('equipoLocal');
+            const selectVisitante = document.getElementById('equipoVisitante');
+            if (!selectLocal || !selectVisitante) return;
+
+            const localVal = selectLocal.value.toLowerCase();
+            const visVal = selectVisitante.value.toLowerCase();
+
+            Array.from(selectVisitante.options).forEach(opt => {
+                opt.disabled = Boolean(localVal) && opt.value.toLowerCase() === localVal;
+            });
+            Array.from(selectLocal.options).forEach(opt => {
+                opt.disabled = Boolean(visVal) && opt.value.toLowerCase() === visVal;
+            });
         }
 
         async function cargarPartidos() {
             try {
-                const res = await fetch(`${API_BASE}/partidos`);
+                const res = await fetch(`${API_BASE}/partidos`, { cache: 'no-store' });
                 if (!res.ok) throw new Error('Error al listar partidos');
                 partidosCache = await res.json();
+                partidosCache.sort((a, b) =>
+                    (Number(b.jornada || 0) - Number(a.jornada || 0)) ||
+                    String(b.fecha || '').localeCompare(String(a.fecha || '')) ||
+                    (Number(b.id || 0) - Number(a.id || 0))
+                );
+                document.getElementById('totalPartidosContador').textContent = partidosCache.length;
                 actualizarFiltroJornadas();
-                renderizarTabla(partidosCache);
+                filtrarPartidos();
             } catch (err) {
                 console.error(err);
                 showToast('Error al conectar con la API de partidos', 'error');
@@ -425,8 +460,14 @@
         }
 
         function filtrarPartidos() {
-            const query = document.getElementById('filtroEquipo').value.trim().toLowerCase();
+            const input = document.getElementById('filtroEquipo');
+            const query = input.value.trim().toLowerCase();
             const jornadaSel = document.getElementById('filtroJornada').value;
+            const clearBtn = document.getElementById('btnLimpiarFiltroPartidos');
+            const resumen = document.getElementById('filtroPartidosResumen');
+            const hayFiltro = Boolean(query) || jornadaSel !== 'todas';
+
+            if (clearBtn) clearBtn.classList.toggle('hidden', !query);
 
             let filtrados = partidosCache;
 
@@ -441,20 +482,44 @@
                 );
             }
 
-            renderizarTabla(filtrados);
+            if (resumen) {
+                if (hayFiltro) {
+                    resumen.textContent = `${filtrados.length} de ${partidosCache.length}`;
+                    resumen.classList.remove('hidden');
+                } else {
+                    resumen.classList.add('hidden');
+                }
+            }
+
+            renderizarTabla(filtrados, hayFiltro);
         }
 
-        function renderizarTabla(partidos) {
+        function limpiarFiltrosPartidos() {
+            document.getElementById('filtroEquipo').value = '';
+            document.getElementById('filtroJornada').value = 'todas';
+            filtrarPartidos();
+        }
+
+        function renderizarTabla(partidos, hayFiltro = false) {
             const tbody = document.getElementById('tablaPartidosBody');
 
             if (!partidos || partidos.length === 0) {
-                tbody.innerHTML = `
-                    <tr>
-                        <td colspan="6" class="px-6 py-10 text-center text-slate-400 text-xs">
-                            No hay encuentros registrados aún.<br>Utiliza el formulario superior para añadir uno.
-                        </td>
-                    </tr>
-                `;
+                tbody.innerHTML = hayFiltro
+                    ? `
+                        <tr>
+                            <td colspan="6" class="px-6 py-10 text-center text-slate-400 text-xs space-y-2">
+                                <div>No hay encuentros que coincidan con los filtros seleccionados.</div>
+                                <button type="button" onclick="limpiarFiltrosPartidos()" class="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline">Limpiar filtros</button>
+                            </td>
+                        </tr>
+                    `
+                    : `
+                        <tr>
+                            <td colspan="6" class="px-6 py-10 text-center text-slate-400 text-xs">
+                                No hay encuentros registrados aún.<br>Utiliza el formulario superior para añadir uno.
+                            </td>
+                        </tr>
+                    `;
                 return;
             }
 
@@ -462,32 +527,32 @@
                 <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition">
                     <td class="px-6 py-4">
                         <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400">
-                            Jornada ${p.jornada}
+                            Jornada ${Number(p.jornada)}
                         </span>
                     </td>
                     <td class="px-6 py-4 text-xs text-slate-500 dark:text-slate-400">
-                        ${formatearFecha(p.fecha)}
+                        ${escapeHtml(formatearFecha(p.fecha))}
                     </td>
                     <td class="px-6 py-4 font-bold text-slate-900 dark:text-white">
-                        ${p.equipoLocal}
+                        ${escapeHtml(p.equipoLocal)}
                     </td>
                     <td class="px-6 py-4 text-center">
                         <span class="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 font-black text-sm border border-slate-200 dark:border-slate-700">
-                            <span class="${p.golesLocal > p.golesVisitante ? 'text-emerald-600 dark:text-emerald-400' : ''}">${p.golesLocal}</span>
+                            <span class="${p.golesLocal > p.golesVisitante ? 'text-emerald-600 dark:text-emerald-400' : ''}">${Number(p.golesLocal)}</span>
                             <span class="text-slate-400 font-normal">-</span>
-                            <span class="${p.golesVisitante > p.golesLocal ? 'text-emerald-600 dark:text-emerald-400' : ''}">${p.golesVisitante}</span>
+                            <span class="${p.golesVisitante > p.golesLocal ? 'text-emerald-600 dark:text-emerald-400' : ''}">${Number(p.golesVisitante)}</span>
                         </span>
                     </td>
                     <td class="px-6 py-4 font-bold text-slate-900 dark:text-white">
-                        ${p.equipoVisitante}
+                        ${escapeHtml(p.equipoVisitante)}
                     </td>
                     <td class="px-6 py-4 text-right space-x-1">
-                        <button onclick="editarPartido(${p.id})" class="p-2 rounded-lg text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50 transition" title="Editar encuentro">
+                        <button onclick="editarPartido(${Number(p.id)})" class="p-2 rounded-lg text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50 transition" title="Editar encuentro">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                             </svg>
                         </button>
-                        <button onclick="confirmarEliminar(${p.id})" class="p-2 rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50 transition" title="Eliminar encuentro">
+                        <button onclick="confirmarEliminar(${Number(p.id)})" class="p-2 rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50 transition" title="Eliminar encuentro">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                             </svg>
@@ -541,7 +606,9 @@
             const esEdicion = Boolean(id);
             const url = esEdicion ? `${API_BASE}/partidos/${id}` : `${API_BASE}/partidos`;
             const method = esEdicion ? 'PUT' : 'POST';
+            const btnSubmit = document.getElementById('btnSubmit');
 
+            setButtonLoading(btnSubmit, true, esEdicion ? 'Actualizando...' : 'Guardando...');
             try {
                 const res = await fetch(url, {
                     method,
@@ -549,7 +616,10 @@
                     body: JSON.stringify(payload)
                 });
 
-                if (!res.ok) throw new Error('Error en el servidor');
+                if (!res.ok) {
+                    const errorMsg = await res.text();
+                    throw new Error(errorMsg || 'Error en el servidor');
+                }
 
                 showToast(esEdicion ? 'Partido actualizado correctamente' : 'Partido registrado con éxito', 'success');
                 limpiarFormulario();
@@ -557,7 +627,9 @@
                 await cargarPartidos();
             } catch (err) {
                 console.error(err);
-                showToast('Error al guardar el partido en el servidor', 'error');
+                showToast('Error al guardar el partido: ' + err.message, 'error');
+            } finally {
+                setButtonLoading(btnSubmit, false);
             }
         }
 
@@ -603,9 +675,13 @@
             const partido = partidosCache.find(p => p.id === id);
             const detalle = partido ? `${partido.equipoLocal} vs ${partido.equipoVisitante}` : `partido #${id}`;
 
-            if (!confirm(`¿Estás seguro de que deseas eliminar el encuentro: ${detalle}?`)) {
-                return;
-            }
+            const confirmado = await confirmAction({
+                title: 'Eliminar encuentro',
+                message: `¿Estás seguro de que deseas eliminar el encuentro ${detalle}? La tabla de posiciones se recalculará automáticamente.`,
+                confirmText: 'Sí, eliminar',
+                danger: true
+            });
+            if (!confirmado) return;
 
             try {
                 const res = await fetch(`${API_BASE}/partidos/${id}`, { method: 'DELETE' });

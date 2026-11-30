@@ -166,10 +166,20 @@
                             </div>
                         </div>
 
-                        <!-- Filtro de Búsqueda -->
-                        <div class="w-full md:w-64">
-                            <input type="text" id="buscarEquipo" oninput="filtrarTabla()" placeholder="Filtrar por equipo..."
-                                   class="w-full px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <!-- Filtro de Búsqueda y Refrescar -->
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <span id="filtroTablaResumen" class="hidden text-[11px] font-semibold text-slate-500 dark:text-slate-400"></span>
+                            <div class="relative w-full sm:w-64">
+                                <input type="text" id="buscarEquipo" oninput="filtrarTabla()" placeholder="Filtrar por equipo..."
+                                       class="w-full pl-4 pr-8 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                <button type="button" id="btnLimpiarFiltroTabla" onclick="limpiarFiltroTabla()" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-sm font-bold px-1" title="Limpiar búsqueda">×</button>
+                            </div>
+                            <button type="button" onclick="cargarTablaPosiciones()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition" title="Actualizar tabla">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                                </svg>
+                                <span>Actualizar</span>
+                            </button>
                         </div>
                     </div>
 
@@ -198,6 +208,12 @@
                                 </tr>
                             </tbody>
                         </table>
+                    </div>
+                    <!-- Leyenda de zonas -->
+                    <div class="px-6 py-3.5 bg-slate-50/70 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span> 1°–4° Copa Libertadores</span>
+                        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-sky-500"></span> 5°–8° Copa Sudamericana</span>
+                        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-rose-500"></span> Últimos puestos: Zona de Descenso</span>
                     </div>
                 </div>
 
@@ -250,11 +266,12 @@
 
         async function cargarTablaPosiciones() {
             try {
-                const res = await fetch(`${API_BASE}/tabla-posiciones`);
+                const res = await fetch(`${API_BASE}/tabla-posiciones`, { cache: 'no-store' });
                 if (!res.ok) throw new Error('Error al obtener la tabla');
 
-                tablaCache = await res.json();
-                renderizarTabla(tablaCache);
+                const datos = await res.json();
+                tablaCache = datos.map((eq, idx) => ({ ...eq, posicionReal: idx + 1 }));
+                filtrarTabla();
             } catch (err) {
                 console.error(err);
                 showToast('Error al cargar la tabla de posiciones', 'error');
@@ -269,33 +286,77 @@
         }
 
         function filtrarTabla() {
-            const query = document.getElementById('buscarEquipo').value.trim().toLowerCase();
-            const filtrados = query 
+            const input = document.getElementById('buscarEquipo');
+            const clearBtn = document.getElementById('btnLimpiarFiltroTabla');
+            const resumen = document.getElementById('filtroTablaResumen');
+            const query = input.value.trim().toLowerCase();
+
+            if (clearBtn) clearBtn.classList.toggle('hidden', !query);
+
+            const filtrados = query
                 ? tablaCache.filter(eq => eq.equipo.toLowerCase().includes(query))
                 : tablaCache;
 
-            renderizarTabla(filtrados);
+            if (resumen) {
+                if (query) {
+                    resumen.textContent = `${filtrados.length} de ${tablaCache.length}`;
+                    resumen.classList.remove('hidden');
+                } else {
+                    resumen.classList.add('hidden');
+                }
+            }
+
+            renderizarTabla(filtrados, Boolean(query));
         }
 
-        function renderizarTabla(equipos) {
+        function limpiarFiltroTabla() {
+            const input = document.getElementById('buscarEquipo');
+            if (input) {
+                input.value = '';
+                filtrarTabla();
+                input.focus();
+            }
+        }
+
+        function renderizarTabla(equipos, hayFiltro = false) {
             const tbody = document.getElementById('tablaPosicionesBody');
 
             if (!equipos || equipos.length === 0) {
-                tbody.innerHTML = `
-                    <tr>
-                        <td colspan="10" class="px-6 py-12 text-center text-slate-400 text-xs">
-                            No hay registros disponibles en la tabla de posiciones.<br>
-                            Registra encuentros en el módulo <a href="registro.html" class="text-emerald-600 dark:text-emerald-400 underline font-semibold">Registro de Partidos</a>.
-                        </td>
-                    </tr>
-                `;
+                tbody.innerHTML = hayFiltro
+                    ? `
+                        <tr>
+                            <td colspan="10" class="px-6 py-12 text-center text-slate-400 text-xs space-y-2">
+                                <div>No se encontró ningún equipo que coincida con tu búsqueda.</div>
+                                <button type="button" onclick="limpiarFiltroTabla()" class="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline">Mostrar todos</button>
+                            </td>
+                        </tr>
+                    `
+                    : `
+                        <tr>
+                            <td colspan="10" class="px-6 py-12 text-center text-slate-400 text-xs">
+                                No hay registros disponibles en la tabla de posiciones.<br>
+                                Registra encuentros en el módulo <a href="registro.html" class="text-emerald-600 dark:text-emerald-400 underline font-semibold">Registro de Partidos</a>.
+                            </td>
+                        </tr>
+                    `;
                 return;
             }
 
+            const totalEquipos = tablaCache.length;
+
             tbody.innerHTML = equipos.map((eq, index) => {
-                const posicion = index + 1;
+                const posicion = eq.posicionReal || (index + 1);
                 let posBadge = `<span class="text-xs font-bold text-slate-500">${posicion}</span>`;
                 let rowHighlight = '';
+                let zoneBorder = 'border-l-4 border-l-transparent';
+
+                if (posicion <= 4) {
+                    zoneBorder = 'border-l-4 border-l-emerald-500';
+                } else if (posicion <= 8) {
+                    zoneBorder = 'border-l-4 border-l-sky-500';
+                } else if (totalEquipos >= 10 && posicion > totalEquipos - 2) {
+                    zoneBorder = 'border-l-4 border-l-rose-500';
+                }
 
                 if (posicion === 1) {
                     posBadge = `<span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-400 text-slate-950 font-black text-xs shadow-sm">1</span>`;
@@ -316,25 +377,28 @@
                 }
 
                 return `
-                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition ${rowHighlight}">
+                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition ${rowHighlight} ${zoneBorder}">
                         <td class="px-6 py-4 text-center">
                             ${posBadge}
                         </td>
-                        <td class="px-6 py-4 font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                            ${eq.equipo}
+                        <td class="px-6 py-4 font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
+                            <span class="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-black text-[11px] flex items-center justify-center flex-shrink-0">
+                                ${escapeHtml(getTeamInitials(eq.equipo))}
+                            </span>
+                            <span>${escapeHtml(eq.equipo)}</span>
                             ${posicion === 1 ? '<span class="text-amber-500 text-xs" title="Líder del Torneo">👑</span>' : ''}
                         </td>
-                        <td class="px-4 py-4 text-center font-medium">${eq.partidosJugados}</td>
-                        <td class="px-4 py-4 text-center text-emerald-600 dark:text-emerald-400 font-medium">${eq.ganados}</td>
-                        <td class="px-4 py-4 text-center text-blue-600 dark:text-blue-400 font-medium">${eq.empatados}</td>
-                        <td class="px-4 py-4 text-center text-rose-600 dark:text-rose-400 font-medium">${eq.perdidos}</td>
-                        <td class="px-4 py-4 text-center text-slate-600 dark:text-slate-300">${eq.golesFavor}</td>
-                        <td class="px-4 py-4 text-center text-slate-600 dark:text-slate-300">${eq.golesContra}</td>
+                        <td class="px-4 py-4 text-center font-medium">${Number(eq.partidosJugados)}</td>
+                        <td class="px-4 py-4 text-center text-emerald-600 dark:text-emerald-400 font-medium">${Number(eq.ganados)}</td>
+                        <td class="px-4 py-4 text-center text-blue-600 dark:text-blue-400 font-medium">${Number(eq.empatados)}</td>
+                        <td class="px-4 py-4 text-center text-rose-600 dark:text-rose-400 font-medium">${Number(eq.perdidos)}</td>
+                        <td class="px-4 py-4 text-center text-slate-600 dark:text-slate-300">${Number(eq.golesFavor)}</td>
+                        <td class="px-4 py-4 text-center text-slate-600 dark:text-slate-300">${Number(eq.golesContra)}</td>
                         <td class="px-4 py-4 text-center ${dgClass}">
-                            ${dgPrefijo}${eq.diferenciaGoles}
+                            ${dgPrefijo}${Number(eq.diferenciaGoles)}
                         </td>
                         <td class="px-6 py-4 text-center font-black text-base text-emerald-600 dark:text-emerald-400">
-                            ${eq.puntos}
+                            ${Number(eq.puntos)}
                         </td>
                     </tr>
                 `;

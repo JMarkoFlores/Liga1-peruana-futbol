@@ -1,0 +1,7 @@
+networks:
+  lan:
+    ipam:
+      driver: default
+      config:
+        - subnet: 10.240.10.0/24
+          gateway: 10.240.10.1
