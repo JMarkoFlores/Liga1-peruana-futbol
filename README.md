@@ -1,21 +1,12 @@
 # ⚽ FútbolStats — Liga 1 de Fútbol Peruano
 
-Sistema distribuido para la gestión deportiva y generación en tiempo real de estadísticas y tabla de posiciones de la **Liga 1 del Fútbol Peruano**, desarrollado con una arquitectura de microservicios usando **Spring Boot**, **Spring Cloud** y **MySQL**.
-
-El [taller Spring Cloud LoadBalancer](./demo-loadbalancer/README.md) añade dos
-réplicas de Servicio01, Docker aislado y una colección Postman. Consultar la
-[demostración y evidencias](./demo-loadbalancer/docs/DEMOSTRACION.md) y el
-[estado de auditoría y entrega](./demo-loadbalancer/docs/ESTADO.md).
-
-Para el despliegue distribuido en tres laptops:
-- [Guía 1 — Ensayo remoto desde casa con Tailscale](./demo-loadbalancer/docs/ENSAYO-REMOTO-TAILSCALE.md) *(usar únicamente en pruebas remotas desde casas distintas)*.
-- [Guía 2 — Presentación presencial en la misma red local](./demo-loadbalancer/docs/DESPLIEGUE-LAN.md) *(usar el día de la exposición con las tres laptops en la misma Wi-Fi/Ethernet)*.
+Sistema distribuido para la gestión deportiva y generación en tiempo real de estadísticas y tabla de posiciones de la **Liga 1 del Fútbol Peruano**, desarrollado con una arquitectura de microservicios usando **Java 21**, **Spring Boot**, **Spring Cloud (Eureka, Gateway, LoadBalancer)** y **MySQL**.
 
 ---
 
 ## 🏛️ Arquitectura del Sistema
 
-El ecosistema desacopla los dominios en 5 componentes independientes que se comunican entre sí:
+El ecosistema desacopla los dominios en 5 componentes independientes que se comunican entre sí, más un módulo de despliegue y balanceo en [`demo-loadbalancer/`](./demo-loadbalancer/README.md):
 
 ```
 [ Cliente / Postman / Navegador Web ]
@@ -35,44 +26,132 @@ El ecosistema desacopla los dominios en 5 componentes independientes que se comu
          └───────────┴───────────┴───▶ Base de Datos MySQL [sistema]
 ```
 
-### Componentes:
+### Componentes
 
 | Componente | Puerto | Rol | Descripción |
 | :--- | :---: | :--- | :--- |
 | **`Servidor-Eureka`** | `8760` | Service Discovery | Directorio central y monitoreo de salud (*Heartbeat*) de microservicios con Netflix Eureka. |
-| **`Pasarela-Gateway`** | `8080` | API Gateway | Punto de entrada único, enrutamiento, CORS y filtro de control de tráfico consecutivo. |
-| **`Servicio01`** | `8761` | Microservicio de Negocio | CRUD completo de clubes de fútbol (tabla `equipos`). |
+| **`Pasarela-Gateway`** | `8080` | API Gateway | Punto de entrada único, enrutamiento, balanceo `lb://Servicio01` y filtro de tráfico consecutivo. |
+| **`Servicio01`** | `8761` | Microservicio de Negocio | CRUD completo de clubes de fútbol (tabla `equipos`), con soporte para múltiples réplicas (`Servicio01-A` / `Servicio01-B`) y cabecera `X-Instancia`. |
 | **`Servicio02`** | `8762` | Microservicio de Negocio | Registro y consulta de partidos y marcadores (tabla `partidos`). |
-| **`Servicio03`** | `8763` | Microservicio Analítico & UI | Algoritmo de cálculo de la tabla de posiciones y servidor de vistas web. |
+| **`Servicio03`** | `8763` | Microservicio Analítico & UI | Algoritmo de cálculo de la tabla de posiciones, resumen y servidor de vistas web. |
 
 ---
 
-## 🚀 Puesta en Marcha (Ejecución Local)
+## 🚀 Cómo Ejecutar el Proyecto
 
-### 1. Requisitos Previos
-* **Java 21 LTS**
-* **MySQL 8.x** (por ejemplo, con WampServer o XAMPP en el puerto `3306`).
-* Base de datos: Ejecutar el script [`Servicio01/script_sistema_bd.sql`](./Servicio01/script_sistema_bd.sql) en MySQL para crear la base de datos `sistema` con los datos iniciales de prueba.
+Descomprima el archivo ZIP del proyecto y abra una terminal PowerShell en la carpeta raíz `Liga1-peruana-futbol`. Existen **tres formas** de poner en marcha el sistema:
 
-### 2. Secuencia de Arranque (¡El orden es importante!)
-Abra 5 terminales y ejecute los servicios en la siguiente secuencia:
+### Opción 1: Ejecución completa en un solo equipo con Docker (Recomendado)
+
+Incluye MySQL 8.4 preinicializado, Eureka, Gateway, dos réplicas de `Servicio01` (`Servicio01-A` y `Servicio01-B`), `Servicio02` y `Servicio03`.
+
+1. **Requisitos:** Tener instalado y en ejecución **Docker Desktop** (motor Linux y Compose). No requiere instalar Java, Maven ni MySQL manualmente.
+2. **Generar variables de entorno locales** (en la raíz del proyecto):
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File demo-loadbalancer/scripts/New-DemoEnv.ps1
+   ```
+   *(También puede copiar [`demo-loadbalancer/.env.example`](./demo-loadbalancer/.env.example) a `demo-loadbalancer/.env` y reemplazar las contraseñas).*
+3. **Construir y levantar el sistema completo:**
+   ```powershell
+   docker compose --env-file demo-loadbalancer/.env -f demo-loadbalancer/compose.yaml --profile sistema-completo up -d --build --wait
+   ```
+4. **Ingresar al sistema:** abrir **[http://localhost:8080/](http://localhost:8080/)** en el navegador (y **[http://localhost:8760/](http://localhost:8760/)** para ver Eureka).
+5. **Detener conservando los datos** *(no usar `-v` para mantener el volumen de MySQL)*:
+   ```powershell
+   docker compose --env-file demo-loadbalancer/.env -f demo-loadbalancer/compose.yaml --profile sistema-completo down
+   ```
+
+Para ver pruebas automatizadas y detalles de la colección Postman, consulte [`demo-loadbalancer/README.md`](./demo-loadbalancer/README.md) y [`demo-loadbalancer/postman/README.md`](./demo-loadbalancer/postman/README.md).
+
+---
+
+### Opción 2: Despliegue distribuido en 3 laptops en red local (LAN)
+
+Permite repartir los servicios en tres equipos conectados a la misma red Wi-Fi o Ethernet utilizando [`demo-loadbalancer/compose.lan.yaml`](./demo-loadbalancer/compose.lan.yaml):
+
+| Equipo | Perfil Compose | Servicios y puertos TCP |
+| :--- | :---: | :--- |
+| **Laptop A** | `laptop-a` | `mysql` (`3306`), `eureka` (`8760`), `gateway` (`8080`) |
+| **Laptop B** | `laptop-b` | `servicio01-a` (`8761`), `servicio02` (`8762`) |
+| **Laptop C** | `laptop-c` | `servicio01-b` (`8761`), `servicio03` (`8763`) |
+
+#### 1. Preparación común en las 3 laptops
+Descomprima la carpeta del proyecto en cada equipo, abra PowerShell en la raíz y consulte la IPv4 local de cada laptop:
 
 ```powershell
-# 1. Servidor Eureka (Registro central - Iniciar primero)
-cd Servidor-Eureka; .\mvnw.cmd spring-boot:run
-
-# 2. Servicio01 (Gestión de Equipos)
-cd Servicio01; .\mvnw.cmd spring-boot:run
-
-# 3. Servicio02 (Registro de Partidos)
-cd Servicio02; .\mvnw.cmd spring-boot:run
-
-# 4. Servicio03 (Tabla de Posiciones y UI)
-cd Servicio03; .\mvnw.cmd spring-boot:run
-
-# 5. Pasarela-Gateway (API Gateway - Iniciar al final)
-cd Pasarela-Gateway; .\mvnw.cmd spring-boot:run
+Get-NetIPAddress -AddressFamily IPv4 |
+  Where-Object { $_.InterfaceAlias -match 'Wi-Fi|Ethernet' -and $_.IPAddress -notlike '169.254.*' } |
+  Select-Object InterfaceAlias, IPAddress
 ```
+
+Copie la plantilla [`demo-loadbalancer/.env.lan.example`](./demo-loadbalancer/.env.lan.example) a `demo-loadbalancer/.env.lan`:
+
+```powershell
+Copy-Item demo-loadbalancer/.env.lan.example demo-loadbalancer/.env.lan
+```
+
+Edite `demo-loadbalancer/.env.lan` en las tres laptops con las IPv4 reales (`LAPTOP_A_IP`, `LAPTOP_B_IP`, `LAPTOP_C_IP`), manteniendo `MYSQL_DATABASE=sistema`, `MYSQL_USER=liga1_demo`, una misma `MYSQL_PASSWORD` compartida en A, B y C, y `MYSQL_ROOT_PASSWORD` en Laptop A.
+
+#### 2. Orden de arranque (`A → B → C`)
+
+- **En Laptop A** *(iniciar primero y esperar estado `healthy`)*:
+  ```powershell
+  docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-a up -d --build --wait
+  ```
+  > **Nota de red para Laptop A:** Si su red Wi-Fi o hotspot utiliza el rango `172.20.x.x`, puede coincidir con la subred bridge asignada automáticamente por Docker e impedir que el Gateway alcance a B o C. En ese caso, agregue `-f demo-loadbalancer/compose.lan.red-a.yaml` al comando de Laptop A:
+  > ```powershell
+  > docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml -f demo-loadbalancer/compose.lan.red-a.yaml --profile laptop-a up -d --build --wait
+  > ```
+
+- **En Laptop B** *(cuando A responda `healthy` y `http://<IP_LAPTOP_A>:8760/eureka/apps` devuelva HTTP 200)*:
+  ```powershell
+  docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-b up -d --build --wait
+  ```
+
+- **En Laptop C** *(cuando `Servicio01-A` y `Servicio02` figuren `UP` en Eureka)*:
+  ```powershell
+  docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile laptop-c up -d --build --wait
+  ```
+
+#### 3. Firewall y acceso en red local
+- Si el Firewall de Windows (especialmente en redes marcadas como *Pública*) bloquea conexiones entrantes entre laptops, habilite los puertos TCP correspondientes en PowerShell como Administrador:
+  - **Laptop A:** `3306, 8760, 8080` desde las IPs de B y C.
+  - **Laptop B:** `8761, 8762` desde las IPs de A y C.
+  - **Laptop C:** `8761, 8763` desde la IP de A.
+- Si alguna laptop cuenta con un antivirus con cortafuegos propio (por ejemplo, Norton Smart Firewall, ESET o McAfee), verifique que permita el tráfico entrante en esos puertos.
+- Una vez los 5 servicios figuren `UP` en `http://<IP_LAPTOP_A>:8760/`, acceda al portal web completo desde cualquiera de los equipos en **`http://<IP_LAPTOP_A>:8080/`**.
+- Para apagar conservando la base de datos *(sin `-v`)*, ejecute en cada laptop:
+  ```powershell
+  docker compose --env-file demo-loadbalancer/.env.lan -f demo-loadbalancer/compose.lan.yaml --profile <laptop-a|laptop-b|laptop-c> down
+  ```
+
+---
+
+### Opción 3: Ejecución local tradicional (Java 21 + MySQL)
+
+1. **Requisitos previos:**
+   * **Java 21 LTS**
+   * **MySQL 8.x** en el puerto `3306`
+   * Ejecutar el script [`Servicio01/script_sistema_bd.sql`](./Servicio01/script_sistema_bd.sql) en MySQL para crear el esquema `sistema` con los datos iniciales de prueba.
+   * Configurar `DB_USERNAME` y `DB_PASSWORD` como variables de entorno en las terminales de `Servicio01`, `Servicio02` y `Servicio03`.
+2. **Secuencia de arranque** (abrir 5 terminales en la carpeta raíz):
+   ```powershell
+   # 1. Servidor Eureka (Iniciar primero)
+   cd Servidor-Eureka; .\mvnw.cmd spring-boot:run
+
+   # 2. Servicio01 (Gestión de Equipos)
+   cd Servicio01; .\mvnw.cmd spring-boot:run
+
+   # 3. Servicio02 (Registro de Partidos)
+   cd Servicio02; .\mvnw.cmd spring-boot:run
+
+   # 4. Servicio03 (Tabla de Posiciones y UI)
+   cd Servicio03; .\mvnw.cmd spring-boot:run
+
+   # 5. Pasarela-Gateway (Iniciar al final)
+   cd Pasarela-Gateway; .\mvnw.cmd spring-boot:run
+   ```
 
 ---
 
@@ -111,10 +190,11 @@ Implementado en `Pasarela-Gateway` a través de [`ConsecutiveEndpointLimitFilter
 ## 🌐 Vistas Web en el Navegador
 
 * **Portal Principal:** [http://localhost:8080/](http://localhost:8080/) o `/index.html`
-* **Tabla de Posiciones:** [http://localhost:8080/tabla.html](http://localhost:8080/tabla.html)
-* **Registro de Partidos:** [http://localhost:8080/registro.html](http://localhost:8080/registro.html)
-* **Gestión de Equipos:** [http://localhost:8080/equipos.html](http://localhost:8080/equipos.html)
 * **Dashboard:** [http://localhost:8080/dashboard.html](http://localhost:8080/dashboard.html)
+* **Gestión de Equipos:** [http://localhost:8080/equipos.html](http://localhost:8080/equipos.html)
+* **Registro de Partidos:** [http://localhost:8080/registro.html](http://localhost:8080/registro.html)
+* **Tabla de Posiciones:** [http://localhost:8080/tabla.html](http://localhost:8080/tabla.html)
+* **Acerca del Sistema:** [http://localhost:8080/acerca.html](http://localhost:8080/acerca.html)
 * **Monitoreo Eureka:** [http://localhost:8760/](http://localhost:8760/)
 
 ---
